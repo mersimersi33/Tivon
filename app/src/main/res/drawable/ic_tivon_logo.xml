@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Circular Pure Black Base -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M54,2 A52,52 0 1 0 54,106 A52,52 0 1 0 54,2 Z" />
+
+    <!-- Subtle dark-gold rim on the black circle -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,4 A50,50 0 1 0 54,104 A50,50 0 1 0 54,4 Z"
+        android:strokeAlpha="0.35"
+        android:strokeColor="#E5A900"
+        android:strokeWidth="1.6" />
+
+    <!-- Soft gold ambient halo -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M79.1,29.8 A35,35 0 1 1 28.9,29.8"
+        android:strokeAlpha="0.22"
+        android:strokeColor="#FFD54F"
+        android:strokeLineCap="round"
+        android:strokeWidth="11.5" />
+
+    <!-- Open-top Power Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M79.1,29.8 A35,35 0 1 1 28.9,29.8"
+        android:strokeColor="#E5A900"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.2" />
+
+    <!-- Bold Gold T integrated into the top opening -->
+    <path
+        android:fillColor="#E5A900"
+        android:pathData="M31.5,20.5 H76.5 A3.8,3.8 0 0 1 76.5,28.1 H59 V76 A4.5,4.5 0 0 1 49,76 V28.1 H31.5 A3.8,3.8 0 0 1 31.5,20.5 Z" />
+
+    <!-- Glowing aura for center Play triangle -->
+    <path
+        android:fillAlpha="0.32"
+        android:fillColor="#FFE066"
+        android:pathData="M44,39 L72,54 L44,69 Z" />
+
+    <!-- Center Play triangle with black cutout rim -->
+    <path
+        android:fillColor="#FFE066"
+        android:pathData="M45.5,41.2 L69.5,54 L45.5,66.8 Z"
+        android:strokeColor="#000000"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.8" />
+
+    <!-- Bright Gold Play Core -->
+    <path
+        android:fillColor="#FFD54F"
+        android:pathData="M46.4,42.7 L67.6,54 L46.4,65.3 Z" />
+</vector>

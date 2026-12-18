@@ -1,0 +1,6 @@
+{
+  "name": "Tivon",
+  "description": "Tivon — Özelleştirilebilir AMOLED siyah temalı profesyonel Android IPTV, M3U/M3U8 yayın ve yerel medya oynatıcı ile dahili dosya yöneticisi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

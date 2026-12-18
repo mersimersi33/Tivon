@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Soft gold ambient halo behind open-top power ring (inside 66dp safe zone) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74.86,33.86 A29,29 0 1 1 33.14,33.86"
+        android:strokeAlpha="0.22"
+        android:strokeColor="#FFD54F"
+        android:strokeLineCap="round"
+        android:strokeWidth="10.5" />
+
+    <!-- Open-top Power Ring in rich dark amber / gold -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M74.86,33.86 A29,29 0 1 1 33.14,33.86"
+        android:strokeColor="#E5A900"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.4" />
+
+    <!-- Bold Gold T integrated into the upper gap of the Power Ring -->
+    <path
+        android:fillColor="#E5A900"
+        android:pathData="M35.5,26 H72.5 A3.3,3.3 0 0 1 72.5,32.6 H58.2 V72.5 A3.8,3.8 0 0 1 49.8,72.5 V32.6 H35.5 A3.3,3.3 0 0 1 35.5,26 Z" />
+
+    <!-- Subtle glowing aura for center Play triangle -->
+    <path
+        android:fillAlpha="0.30"
+        android:fillColor="#FFE066"
+        android:pathData="M45.5,41 L69,54 L45.5,67 Z" />
+
+    <!-- Crisp black cutout outline separating center Play triangle from T stem -->
+    <path
+        android:fillColor="#FFE066"
+        android:pathData="M47,43.2 L66.5,54 L47,64.8 Z"
+        android:strokeColor="#000000"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.4" />
+
+    <!-- Bright glowing gold Play triangle core -->
+    <path
+        android:fillColor="#FFD54F"
+        android:pathData="M47.6,44.4 L65,54 L47.6,63.6 Z" />
+</vector>

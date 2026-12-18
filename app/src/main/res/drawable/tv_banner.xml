@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size
+                android:width="320dp"
+                android:height="180dp" />
+            <solid android:color="#000000" />
+            <stroke
+                android:width="2dp"
+                android:color="#E5A900" />
+        </shape>
+    </item>
+    <item
+        android:width="112dp"
+        android:height="112dp"
+        android:left="22dp"
+        android:drawable="@drawable/ic_tivon_logo"
+        android:gravity="center_vertical|start" />
+    <item
+        android:width="148dp"
+        android:height="54dp"
+        android:left="148dp"
+        android:drawable="@drawable/ic_tv_banner_title"
+        android:gravity="center_vertical|start" />
+</layer-list>

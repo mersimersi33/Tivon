@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Tivon</string>
+    <string name="recording_channel_name">Ekran Kaydı</string>
+    <string name="recording_channel_desc">Tivon canlı yayın ekran kaydı bildirimi</string>
+</resources>
