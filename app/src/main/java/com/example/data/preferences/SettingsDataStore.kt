@@ -159,6 +159,24 @@ enum class AppIconStyle(val label: String) {
     ROUNDED("Yuvarlatılmış İkonlar")
 }
 
+enum class PlayerCardSize(val label: String, val widthDp: Int, val heightDp: Int) {
+    COMPACT("Kompakt", 136, 56),
+    NORMAL("Normal", 168, 66),
+    LARGE("Büyük", 204, 78)
+}
+
+enum class PlayerCardSpacing(val label: String, val topGapDp: Int) {
+    TIGHT("Çok Yakın", 4),
+    CLOSE("Yayın Altında", 10),
+    RELAXED("Orta Mesafe", 20)
+}
+
+enum class MarqueeSpeed(val label: String, val dpPerSec: Int) {
+    SLOW("Yavaş", 24),
+    NORMAL("Orta", 38),
+    FAST("Hızlı", 56)
+}
+
 data class IpTvSettings(
     val keepScreenOn: Boolean = true,
     val pipEnabled: Boolean = true,
@@ -184,7 +202,13 @@ data class IpTvSettings(
     val fullScreenMode: Boolean = false,
     val rememberLastWatched: Boolean = true,
     val autoResumeLastWatched: Boolean = false,
-    val customExternalPlayerPackages: Set<String> = emptySet()
+    val customExternalPlayerPackages: Set<String> = emptySet(),
+    val showPlayerChannelCards: Boolean = true,
+    val showCardEpgMarquee: Boolean = true,
+    val showCardLogos: Boolean = true,
+    val playerCardSize: PlayerCardSize = PlayerCardSize.NORMAL,
+    val playerCardSpacing: PlayerCardSpacing = PlayerCardSpacing.CLOSE,
+    val cardMarqueeSpeed: MarqueeSpeed = MarqueeSpeed.NORMAL
 ) {
     companion object {
         const val DEFAULT_USER_AGENT =
@@ -225,6 +249,12 @@ class SettingsDataStore(private val context: Context) {
         val REMEMBER_LAST_WATCHED = booleanPreferencesKey("remember_last_watched")
         val AUTO_RESUME_LAST_WATCHED = booleanPreferencesKey("auto_resume_last_watched")
         val CUSTOM_EXTERNAL_PLAYER_PKGS = stringSetPreferencesKey("custom_external_player_pkgs")
+        val SHOW_PLAYER_CHANNEL_CARDS = booleanPreferencesKey("show_player_channel_cards")
+        val SHOW_CARD_EPG_MARQUEE = booleanPreferencesKey("show_card_epg_marquee")
+        val SHOW_CARD_LOGOS = booleanPreferencesKey("show_card_logos")
+        val PLAYER_CARD_SIZE = stringPreferencesKey("player_card_size")
+        val PLAYER_CARD_SPACING = stringPreferencesKey("player_card_spacing")
+        val CARD_MARQUEE_SPEED = stringPreferencesKey("card_marquee_speed")
     }
 
     val settingsFlow: Flow<IpTvSettings> = context.settingsDataStore.data.map { prefs ->
@@ -239,6 +269,15 @@ class SettingsDataStore(private val context: Context) {
         val rotPos = runCatching { RotationButtonPosition.valueOf(rotPosName) }.getOrDefault(RotationButtonPosition.TOP_BAR)
         val iconStyleName = prefs[Keys.ICON_STYLE] ?: AppIconStyle.FILLED.name
         val iconStyle = runCatching { AppIconStyle.valueOf(iconStyleName) }.getOrDefault(AppIconStyle.FILLED)
+        val cardSize = runCatching {
+            PlayerCardSize.valueOf(prefs[Keys.PLAYER_CARD_SIZE] ?: PlayerCardSize.NORMAL.name)
+        }.getOrDefault(PlayerCardSize.NORMAL)
+        val cardSpacing = runCatching {
+            PlayerCardSpacing.valueOf(prefs[Keys.PLAYER_CARD_SPACING] ?: PlayerCardSpacing.CLOSE.name)
+        }.getOrDefault(PlayerCardSpacing.CLOSE)
+        val marqueeSpeed = runCatching {
+            MarqueeSpeed.valueOf(prefs[Keys.CARD_MARQUEE_SPEED] ?: MarqueeSpeed.NORMAL.name)
+        }.getOrDefault(MarqueeSpeed.NORMAL)
 
         IpTvSettings(
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
@@ -267,7 +306,13 @@ class SettingsDataStore(private val context: Context) {
             fullScreenMode = prefs[Keys.FULL_SCREEN_MODE] ?: false,
             rememberLastWatched = prefs[Keys.REMEMBER_LAST_WATCHED] ?: true,
             autoResumeLastWatched = prefs[Keys.AUTO_RESUME_LAST_WATCHED] ?: false,
-            customExternalPlayerPackages = prefs[Keys.CUSTOM_EXTERNAL_PLAYER_PKGS] ?: emptySet()
+            customExternalPlayerPackages = prefs[Keys.CUSTOM_EXTERNAL_PLAYER_PKGS] ?: emptySet(),
+            showPlayerChannelCards = prefs[Keys.SHOW_PLAYER_CHANNEL_CARDS] ?: true,
+            showCardEpgMarquee = prefs[Keys.SHOW_CARD_EPG_MARQUEE] ?: true,
+            showCardLogos = prefs[Keys.SHOW_CARD_LOGOS] ?: true,
+            playerCardSize = cardSize,
+            playerCardSpacing = cardSpacing,
+            cardMarqueeSpeed = marqueeSpeed
         )
     }
 
@@ -424,5 +469,29 @@ class SettingsDataStore(private val context: Context) {
             current.remove(target)
             prefs[Keys.CUSTOM_EXTERNAL_PLAYER_PKGS] = current
         }
+    }
+
+    suspend fun setShowPlayerChannelCards(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SHOW_PLAYER_CHANNEL_CARDS] = enabled }
+    }
+
+    suspend fun setShowCardEpgMarquee(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SHOW_CARD_EPG_MARQUEE] = enabled }
+    }
+
+    suspend fun setShowCardLogos(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SHOW_CARD_LOGOS] = enabled }
+    }
+
+    suspend fun setPlayerCardSize(size: PlayerCardSize) {
+        context.settingsDataStore.edit { it[Keys.PLAYER_CARD_SIZE] = size.name }
+    }
+
+    suspend fun setPlayerCardSpacing(spacing: PlayerCardSpacing) {
+        context.settingsDataStore.edit { it[Keys.PLAYER_CARD_SPACING] = spacing.name }
+    }
+
+    suspend fun setCardMarqueeSpeed(speed: MarqueeSpeed) {
+        context.settingsDataStore.edit { it[Keys.CARD_MARQUEE_SPEED] = speed.name }
     }
 }

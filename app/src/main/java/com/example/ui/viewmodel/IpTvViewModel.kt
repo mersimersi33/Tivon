@@ -455,6 +455,12 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
     fun removeCustomExternalPlayerPackage(pkg: String) = viewModelScope.launch {
         settingsDataStore.removeCustomExternalPlayerPackage(pkg)
     }
+    fun setShowPlayerChannelCards(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setShowPlayerChannelCards(enabled) }
+    fun setShowCardEpgMarquee(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setShowCardEpgMarquee(enabled) }
+    fun setShowCardLogos(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setShowCardLogos(enabled) }
+    fun setPlayerCardSize(size: com.example.data.preferences.PlayerCardSize) = viewModelScope.launch { settingsDataStore.setPlayerCardSize(size) }
+    fun setPlayerCardSpacing(spacing: com.example.data.preferences.PlayerCardSpacing) = viewModelScope.launch { settingsDataStore.setPlayerCardSpacing(spacing) }
+    fun setCardMarqueeSpeed(speed: com.example.data.preferences.MarqueeSpeed) = viewModelScope.launch { settingsDataStore.setCardMarqueeSpeed(speed) }
 
     // Watch History (SQLite)
     fun recordWatchHistory(

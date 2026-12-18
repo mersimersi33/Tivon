@@ -82,6 +82,9 @@ import com.example.data.preferences.AppIconStyle
 import com.example.data.preferences.BufferPreset
 import com.example.data.preferences.DecoderMode
 import com.example.data.preferences.IpTvSettings
+import com.example.data.preferences.MarqueeSpeed
+import com.example.data.preferences.PlayerCardSize
+import com.example.data.preferences.PlayerCardSpacing
 import com.example.data.preferences.RotationButtonPosition
 import com.example.data.preferences.ThemeAccentColor
 import com.example.player.ExternalPlayerHelper
@@ -387,6 +390,142 @@ fun SettingsScreen(
                     onCheckedChange = { viewModel.setCompactPipMode(it) },
                     testTag = "setting_compact_pip"
                 )
+            }
+
+            // 2.2 Kanal Kartları ve Kayan Yazı (EPG)
+            item { SectionTitle("Kanal Kartları ve Kayan Yazı") }
+            item {
+                SettingsToggleRow(
+                    icon = AppIcons.liveTv,
+                    title = "Yayın Altında Kanal Kartları",
+                    subtitle = "Oynatma esnasında kanal kartlarını yayının hemen altında gösterir",
+                    checked = settings.showPlayerChannelCards,
+                    onCheckedChange = { viewModel.setShowPlayerChannelCards(it) },
+                    testTag = "setting_show_player_channel_cards"
+                )
+            }
+            item {
+                SettingsToggleRow(
+                    icon = AppIcons.swipe,
+                    title = "Kartlarda Kayan EPG Yazısı",
+                    subtitle = "Yayın akışı bilgilerini kartlar üzerinde kayan yazı olarak gösterir",
+                    checked = settings.showCardEpgMarquee,
+                    onCheckedChange = { viewModel.setShowCardEpgMarquee(it) },
+                    testTag = "setting_show_card_epg_marquee"
+                )
+            }
+            item {
+                SettingsToggleRow(
+                    icon = AppIcons.visibility,
+                    title = "Kartlarda Kanal Logoları",
+                    subtitle = "Kanal kartlarında kanal simgelerini gösterir",
+                    checked = settings.showCardLogos,
+                    onCheckedChange = { viewModel.setShowCardLogos(it) },
+                    testTag = "setting_show_card_logos"
+                )
+            }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = palette.surfaceCard,
+                    border = BorderStroke(1.dp, palette.surfaceBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Kart Boyutu",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PlayerCardSize.entries.forEach { sizeOption ->
+                                val selected = settings.playerCardSize == sizeOption
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setPlayerCardSize(sizeOption) },
+                                    label = { Text(sizeOption.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = palette.container,
+                                        selectedLabelColor = palette.primary,
+                                        containerColor = PureBlack,
+                                        labelColor = palette.textSecondary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = palette.surfaceBorder,
+                                        selectedBorderColor = palette.primary
+                                    ),
+                                    modifier = Modifier
+                                        .tvFocusBorder()
+                                        .testTag("card_size_${sizeOption.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Yayın Altı Kart Mesafesi",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PlayerCardSpacing.entries.forEach { spacingOption ->
+                                val selected = settings.playerCardSpacing == spacingOption
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setPlayerCardSpacing(spacingOption) },
+                                    label = { Text(spacingOption.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = palette.container,
+                                        selectedLabelColor = palette.primary,
+                                        containerColor = PureBlack,
+                                        labelColor = palette.textSecondary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = palette.surfaceBorder,
+                                        selectedBorderColor = palette.primary
+                                    ),
+                                    modifier = Modifier
+                                        .tvFocusBorder()
+                                        .testTag("card_spacing_${spacingOption.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Kayan Yazı Hızı",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MarqueeSpeed.entries.forEach { speedOption ->
+                                val selected = settings.cardMarqueeSpeed == speedOption
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setCardMarqueeSpeed(speedOption) },
+                                    label = { Text(speedOption.label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = palette.container,
+                                        selectedLabelColor = palette.primary,
+                                        containerColor = PureBlack,
+                                        labelColor = palette.textSecondary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = palette.surfaceBorder,
+                                        selectedBorderColor = palette.primary
+                                    ),
+                                    modifier = Modifier
+                                        .tvFocusBorder()
+                                        .testTag("marquee_speed_${speedOption.name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 2.5 Son İzlenen & SQLite Veritabanı

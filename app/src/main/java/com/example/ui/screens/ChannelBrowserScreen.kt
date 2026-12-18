@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -66,6 +67,7 @@ import com.example.player.ExternalPlayerHelper
 import com.example.ui.components.AddPlaylistDialog
 import com.example.ui.components.EpgUrlDialog
 import com.example.ui.components.ExternalPlayerPickerDialog
+import com.example.ui.components.formatEpgMarqueeText
 import com.example.ui.components.tvFocusBorder
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LiveRed
@@ -596,6 +598,7 @@ fun ChannelBrowserScreen(
                         ChannelListRow(
                             channel = channel,
                             epgStatus = uiState.epgMap[channel.id],
+                            settings = settings,
                             selectionMode = selectionMode,
                             isSelected = isChSelected,
                             onClick = {
@@ -787,6 +790,7 @@ private fun CategoryFolderRow(
 private fun ChannelListRow(
     channel: ChannelEntity,
     epgStatus: ChannelEpgStatus?,
+    settings: IpTvSettings,
     selectionMode: Boolean = false,
     isSelected: Boolean = false,
     onClick: () -> Unit,
@@ -800,6 +804,9 @@ private fun ChannelListRow(
     val palette = TivonTheme.colors
     var menuExpanded by remember { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale("tr", "TR")) }
+    val epgMarqueeText = remember(epgStatus, settings.showCardEpgMarquee) {
+        if (settings.showCardEpgMarquee) formatEpgMarqueeText(epgStatus, timeFmt) else null
+    }
 
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -830,33 +837,34 @@ private fun ChannelListRow(
                         )
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(PureBlack),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (channel.tvgLogo.isNotBlank()) {
-                        AsyncImage(
-                            model = channel.tvgLogo,
-                            contentDescription = channel.name,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(3.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = AppIcons.liveTv,
-                            contentDescription = null,
-                            tint = palette.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                if (settings.showCardLogos) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(PureBlack),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (channel.tvgLogo.isNotBlank()) {
+                            AsyncImage(
+                                model = channel.tvgLogo,
+                                contentDescription = channel.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(3.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = AppIcons.liveTv,
+                                contentDescription = null,
+                                tint = palette.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
                 }
-
-                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -879,36 +887,29 @@ private fun ChannelListRow(
                         }
                     }
 
-                    val currentProg = epgStatus?.currentProgram
-                    val nextProg = epgStatus?.nextProgram
-                    if (currentProg != null) {
+                    if (epgMarqueeText != null) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "${timeFmt.format(Date(currentProg.startTimeMs))}-${timeFmt.format(Date(currentProg.stopTimeMs))} • ${currentProg.title}",
+                            text = epgMarqueeText,
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.primary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    velocity = settings.cardMarqueeSpeed.dpPerSec.dp
+                                )
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         LinearProgressIndicator(
-                            progress = { epgStatus.progressFraction() },
+                            progress = { epgStatus?.progressFraction() ?: 0f },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(3.dp),
                             color = palette.primary,
                             trackColor = PureBlack
                         )
-                        if (nextProg != null) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "Sonra (${timeFmt.format(Date(nextProg.startTimeMs))}): ${nextProg.title}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.textDim,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     } else {
                         Text(
                             text = channel.groupTitle,
@@ -918,15 +919,6 @@ private fun ChannelListRow(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-
-                IconButton(onClick = onOpenEpg) {
-                    Icon(
-                        imageVector = AppIcons.eventNote,
-                        contentDescription = "Yayın Akışı",
-                        tint = palette.textSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
                 }
 
                 Box {
@@ -943,8 +935,7 @@ private fun ChannelListRow(
                         containerColor = palette.surfaceElevated
                     ) {
                         DropdownMenuItem(
-                            text = { Text("Yayın Akışı (EPG)", color = palette.textPrimary) },
-                            leadingIcon = { Icon(AppIcons.eventNote, null, tint = palette.primary) },
+                            text = { Text("Yayın Akışı", color = palette.textPrimary) },
                             onClick = {
                                 menuExpanded = false
                                 onOpenEpg()

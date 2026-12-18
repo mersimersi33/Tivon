@@ -32,10 +32,12 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -111,6 +114,7 @@ import com.example.player.IpTvPlayerEngine
 import com.example.recording.ScreenRecordService
 import com.example.stalker.StalkerPortalClient
 import com.example.ui.components.ExternalPlayerPickerDialog
+import com.example.ui.components.PlayerChannelCarousel
 import com.example.ui.components.tvFocusBorder
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.BoostOrange
@@ -529,7 +533,63 @@ fun PlayerScreen(
         }
     }
 
-    Box(
+    val playerSurface = remember(engine) {
+        movableContentOf {
+            // TextureView-backed PlayerView (eliminates first-frame black screen in Compose)
+            AndroidView(
+                factory = { ctx ->
+                    (LayoutInflater.from(ctx).inflate(R.layout.iptv_player_view, null, false) as PlayerView).apply {
+                        player = engine.player
+                    }
+                },
+                update = { view ->
+                    if (view.player !== engine.player) {
+                        view.player = engine.player
+                    }
+                    if (view.resizeMode != aspectMode.resizeMode) {
+                        view.resizeMode = aspectMode.resizeMode
+                    }
+                    val contentFrame = view.findViewById<AspectRatioFrameLayout>(
+                        androidx.media3.ui.R.id.exo_content_frame
+                    )
+                    if (contentFrame != null) {
+                        val fixed = aspectMode.fixedRatio
+                        if (fixed != null) {
+                            contentFrame.setAspectRatio(fixed)
+                        } else {
+                            val vs = engine.player?.videoSize
+                            if (vs != null && vs.width > 0 && vs.height > 0) {
+                                val natural = (vs.width.toFloat() * vs.pixelWidthHeightRatio) / vs.height.toFloat()
+                                if (natural > 0f) {
+                                    contentFrame.setAspectRatio(natural)
+                                }
+                            }
+                        }
+                    }
+                    if (playerUiState.layoutTick > 0) {
+                        view.requestLayout()
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    val portraitVideoRatio = remember(aspectMode, playerUiState.layoutTick, engine.player) {
+        val fixed = aspectMode.fixedRatio
+        if (fixed != null) {
+            fixed.coerceIn(1.1f, 2.4f)
+        } else {
+            val vs = engine.player?.videoSize
+            if (vs != null && vs.width > 0 && vs.height > 0) {
+                ((vs.width.toFloat() * vs.pixelWidthHeightRatio) / vs.height.toFloat()).coerceIn(1.1f, 2.4f)
+            } else {
+                16f / 9f
+            }
+        }
+    }
+
+    BoxWithConstraints(
         modifier = pipModifier
             .fillMaxSize()
             .background(PureBlack)
@@ -584,43 +644,11 @@ fun PlayerScreen(
                 } else false
             }
     ) {
-        // TextureView-backed PlayerView (eliminates first-frame black screen in Compose)
-        AndroidView(
-            factory = { ctx ->
-                (LayoutInflater.from(ctx).inflate(R.layout.iptv_player_view, null, false) as PlayerView).apply {
-                    player = engine.player
-                }
-            },
-            update = { view ->
-                if (view.player !== engine.player) {
-                    view.player = engine.player
-                }
-                if (view.resizeMode != aspectMode.resizeMode) {
-                    view.resizeMode = aspectMode.resizeMode
-                }
-                val contentFrame = view.findViewById<AspectRatioFrameLayout>(
-                    androidx.media3.ui.R.id.exo_content_frame
-                )
-                if (contentFrame != null) {
-                    val fixed = aspectMode.fixedRatio
-                    if (fixed != null) {
-                        contentFrame.setAspectRatio(fixed)
-                    } else {
-                        val vs = engine.player?.videoSize
-                        if (vs != null && vs.width > 0 && vs.height > 0) {
-                            val natural = (vs.width.toFloat() * vs.pixelWidthHeightRatio) / vs.height.toFloat()
-                            if (natural > 0f) {
-                                contentFrame.setAspectRatio(natural)
-                            }
-                        }
-                    }
-                }
-                if (playerUiState.layoutTick > 0) {
-                    view.requestLayout()
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+        val isPortraitLayout = maxHeight > maxWidth && !isInPipMode
+
+        val videoStageContent: @Composable () -> Unit = {
+            Box(modifier = Modifier.fillMaxSize()) {
+                playerSurface()
 
         // Video touch surface: left vertical drag brightness, right vertical drag volume (0-200%), horizontal swipe channel switch
         Box(
@@ -941,7 +969,7 @@ fun PlayerScreen(
                                 listOf(PureBlack.copy(alpha = 0.88f), Color.Transparent)
                             )
                         )
-                        .statusBarsPadding()
+                        .then(if (!isPortraitLayout) Modifier.statusBarsPadding() else Modifier)
                         .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1135,8 +1163,8 @@ fun PlayerScreen(
                                 listOf(Color.Transparent, PureBlack.copy(alpha = 0.94f))
                             )
                         )
-                        .navigationBarsPadding()
-                        .padding(top = 14.dp, bottom = 10.dp)
+                        .then(if (!isPortraitLayout) Modifier.navigationBarsPadding() else Modifier)
+                        .padding(top = 12.dp, bottom = if (isPortraitLayout) 6.dp else 18.dp)
                 ) {
                     if (!playerUiState.isLive && playerUiState.durationMs > 0L) {
                         Row(
@@ -1195,23 +1223,6 @@ fun PlayerScreen(
                             modifier = Modifier.align(Alignment.CenterStart),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (activeChannel != null) {
-                                IconButton(
-                                    onClick = {
-                                        registerInteraction()
-                                        onOpenEpgForChannel(activeChannel)
-                                    },
-                                    modifier = Modifier
-                                        .tvFocusBorder(CircleShape)
-                                        .testTag("player_epg_button")
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.eventNote,
-                                        contentDescription = "Yayın Akışı (EPG)",
-                                        tint = palette.primary
-                                    )
-                                }
-                            }
                             if (settings.rotationButtonPosition == RotationButtonPosition.BOTTOM_BAR) {
                                 IconButton(
                                     onClick = { toggleScreenOrientation() },
@@ -1325,75 +1336,17 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Bottom Horizontal Category Channel Carousel (LazyRow)
-                    if (channelList.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        LazyRow(
-                            state = carouselListState,
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("player_channel_carousel")
-                        ) {
-                            itemsIndexed(
-                                items = channelList,
-                                key = { index, ch -> "${ch.id}_$index" }
-                            ) { index, ch ->
-                                val isActive = index == currentIndex
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isActive) palette.container else palette.surfaceCard.copy(alpha = 0.9f),
-                                    border = BorderStroke(
-                                        width = if (isActive) 1.5.dp else 1.dp,
-                                        color = if (isActive) palette.primary else palette.surfaceBorder
-                                    ),
-                                    modifier = Modifier
-                                        .width(120.dp)
-                                        .height(50.dp)
-                                        .tvFocusBorder(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            switchChannelTo(index, showBanner = false)
-                                        }
-                                        .testTag("player_carousel_item_$index")
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (ch.tvgLogo.isNotBlank()) {
-                                            AsyncImage(
-                                                model = ch.tvgLogo,
-                                                contentDescription = null,
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier
-                                                    .size(24.dp)
-                                                    .clip(RoundedCornerShape(4.dp))
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = AppIcons.liveTv,
-                                                contentDescription = null,
-                                                tint = if (isActive) palette.primary else palette.textSecondary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = ch.name,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isActive) palette.primary else palette.textPrimary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                    // Landscape inline channel carousel right beneath transport bar (with safe bottom lift)
+                    if (!isPortraitLayout && settings.showPlayerChannelCards && channelList.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(settings.playerCardSpacing.topGapDp.dp))
+                        PlayerChannelCarousel(
+                            channelList = channelList,
+                            currentIndex = currentIndex,
+                            epgMap = epgMap,
+                            settings = settings,
+                            carouselListState = carouselListState,
+                            onSelectChannel = { index -> switchChannelTo(index, showBanner = false) }
+                        )
                     }
                 }
             }
@@ -1423,6 +1376,39 @@ fun PlayerScreen(
                     )
                 }
             }
+        }
+            }
+        }
+
+        if (isPortraitLayout) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(PureBlack)
+            ) {
+                Spacer(modifier = Modifier.weight(0.38f))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(portraitVideoRatio)
+                ) {
+                    videoStageContent()
+                }
+                if (settings.showPlayerChannelCards && channelList.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(settings.playerCardSpacing.topGapDp.dp))
+                    PlayerChannelCarousel(
+                        channelList = channelList,
+                        currentIndex = currentIndex,
+                        epgMap = epgMap,
+                        settings = settings,
+                        carouselListState = carouselListState,
+                        onSelectChannel = { index -> switchChannelTo(index, showBanner = false) }
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        } else {
+            videoStageContent()
         }
     }
 
