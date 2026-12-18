@@ -31,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -45,10 +47,15 @@ import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,7 +72,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.crash.CrashLogItem
 import com.example.crash.CrashLogger
+import com.example.data.local.CategorySummary
 import com.example.data.local.ChannelEntity
+import com.example.data.local.PlaylistEntity
+import com.example.data.local.SqlQueryResult
+import com.example.data.local.SqlTableStats
+import com.example.data.local.WatchHistoryEntity
 import com.example.data.preferences.AppIconStyle
 import com.example.data.preferences.BufferPreset
 import com.example.data.preferences.DecoderMode
@@ -73,6 +85,11 @@ import com.example.data.preferences.IpTvSettings
 import com.example.data.preferences.RotationButtonPosition
 import com.example.data.preferences.ThemeAccentColor
 import com.example.player.ExternalPlayerHelper
+import com.example.stalker.StalkerPortalClient
+import com.example.storage.StorageManagerHelper
+import com.example.ui.components.AddPlaylistDialog
+import com.example.ui.components.SqlDatabaseDialog
+import com.example.ui.components.WatchHistoryDialog
 import com.example.ui.components.tvFocusBorder
 import com.example.ui.theme.AppIcons
 import com.example.ui.theme.LiveRed
@@ -87,8 +104,16 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     settings: IpTvSettings,
+    playlists: List<PlaylistEntity> = emptyList(),
+    selectedPlaylist: PlaylistEntity? = null,
+    categories: List<CategorySummary> = emptyList(),
     hiddenChannels: List<ChannelEntity>,
     viewModel: IpTvViewModel,
+    recentWatchHistory: List<WatchHistoryEntity> = emptyList(),
+    sqlStats: SqlTableStats = SqlTableStats(),
+    sqlQueryResult: SqlQueryResult? = null,
+    onResumeHistory: (WatchHistoryEntity) -> Unit = {},
+    onOpenFiles: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -96,6 +121,11 @@ fun SettingsScreen(
     var showHiddenDialog by remember { mutableStateOf(false) }
     var showCrashLogsDialog by remember { mutableStateOf(false) }
     var showExternalPrefDialog by remember { mutableStateOf(false) }
+    var showManagePlaylistsDialog by remember { mutableStateOf(false) }
+    var showManageCategoriesDialog by remember { mutableStateOf(false) }
+    var showStalkerAddDialog by remember { mutableStateOf(false) }
+    var showWatchHistoryDialog by remember { mutableStateOf(false) }
+    var showSqlDialog by remember { mutableStateOf(false) }
     var userAgentInput by remember(settings.customUserAgent) { mutableStateOf(settings.customUserAgent) }
     var refererInput by remember(settings.customReferer) { mutableStateOf(settings.customReferer) }
 
@@ -141,6 +171,45 @@ fun SettingsScreen(
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // 0. Dosyalar, MAC Stalker & Liste/Kategori Yönetimi
+            item { SectionTitle("Dosyalar, Portallar ve Liste Yönetimi") }
+            item {
+                SettingsActionRow(
+                    icon = AppIcons.folderOpen,
+                    title = "Dosyalar (Dosya Yöneticisi)",
+                    subtitle = "Dahili Depolama, SD Kart, USB OTG ve ekran kayıtlarına göz atın",
+                    onClick = onOpenFiles,
+                    testTag = "settings_open_files_button"
+                )
+            }
+            item {
+                SettingsActionRow(
+                    icon = AppIcons.dns,
+                    title = "MAC Stalker Portal Ekle",
+                    subtitle = "MAG / Stalker / Ministra portal URL ve MAC adresi ile bağlanın",
+                    onClick = { showStalkerAddDialog = true },
+                    testTag = "settings_add_stalker_button"
+                )
+            }
+            item {
+                SettingsActionRow(
+                    icon = AppIcons.checklist,
+                    title = "Çalma Listelerini Yönet (Toplu Seç / Sil)",
+                    subtitle = "${playlists.size} kayıtlı liste • Çoklu seçimle toplu silme ve geçiş",
+                    onClick = { showManagePlaylistsDialog = true },
+                    testTag = "settings_manage_playlists_button"
+                )
+            }
+            item {
+                SettingsActionRow(
+                    icon = AppIcons.block,
+                    title = "Kategori Engelleme ve Silme",
+                    subtitle = "${categories.size} aktif kategori • ${settings.blockedCategories.size} engelli kategori",
+                    onClick = { showManageCategoriesDialog = true },
+                    testTag = "settings_manage_categories_button"
+                )
+            }
+
             // 1. Görünüm: Tema Rengi & İkon Seti Seçimi
             item { SectionTitle("Görünüm ve Kişiselleştirme") }
             item {
@@ -281,6 +350,16 @@ fun SettingsScreen(
             item { SectionTitle("Ekran ve Mini Ekran (PiP)") }
             item {
                 SettingsToggleRow(
+                    icon = if (settings.fullScreenMode) AppIcons.fullscreenExit else AppIcons.fullscreen,
+                    title = "Tam Ekran Modu",
+                    subtitle = "Bildirim panelini ve alt navigasyon tuşlarını gizler",
+                    checked = settings.fullScreenMode,
+                    onCheckedChange = { viewModel.setFullScreenMode(it) },
+                    testTag = "setting_full_screen_mode"
+                )
+            }
+            item {
+                SettingsToggleRow(
                     icon = AppIcons.screenLockPortrait,
                     title = "Ekran Sürekli Açık Kalsın",
                     subtitle = "Uygulama ve oynatıcı açıkken ekran uyku modunu engeller",
@@ -307,6 +386,52 @@ fun SettingsScreen(
                     checked = settings.compactPipMode,
                     onCheckedChange = { viewModel.setCompactPipMode(it) },
                     testTag = "setting_compact_pip"
+                )
+            }
+
+            // 2.5 Son İzlenen & SQLite Veritabanı
+            item { SectionTitle("Son İzlenen Yayın ve SQL Veritabanı") }
+            item {
+                SettingsToggleRow(
+                    icon = AppIcons.history,
+                    title = "Son İzlenen Yayını Tut",
+                    subtitle = "İzlenen yayınları SQLite geçmişinde saklar",
+                    checked = settings.rememberLastWatched,
+                    onCheckedChange = { viewModel.setRememberLastWatched(it) },
+                    testTag = "setting_remember_last_watched"
+                )
+            }
+            if (settings.rememberLastWatched) {
+                item {
+                    SettingsToggleRow(
+                        icon = AppIcons.restore,
+                        title = "Açılışta Son Yayını Oynat",
+                        subtitle = "Uygulama açılınca son izlenen yayına otomatik bağlanır",
+                        checked = settings.autoResumeLastWatched,
+                        onCheckedChange = { viewModel.setAutoResumeLastWatched(it) },
+                        testTag = "setting_auto_resume_last_watched"
+                    )
+                }
+                item {
+                    SettingsActionRow(
+                        icon = AppIcons.history,
+                        title = "İzleme Geçmişi (SQLite)",
+                        subtitle = "${recentWatchHistory.size} kayıtlı yayın",
+                        onClick = { showWatchHistoryDialog = true },
+                        testTag = "settings_watch_history_button"
+                    )
+                }
+            }
+            item {
+                SettingsActionRow(
+                    icon = AppIcons.storage,
+                    title = "SQL Veritabanı (SQLite)",
+                    subtitle = "Tablo sayıları, VACUUM, yedekleme ve salt okunur konsol",
+                    onClick = {
+                        viewModel.refreshSqlStats()
+                        showSqlDialog = true
+                    },
+                    testTag = "settings_sql_database_button"
                 )
             }
 
@@ -572,18 +697,19 @@ fun SettingsScreen(
                             colors = tfColors,
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(
+                        Spacer(modifier = Modifier.height(6.dp))
+                        IconButton(
                             onClick = { viewModel.setHttpHeaders(userAgentInput, refererInput) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.primary,
-                                contentColor = PureBlack
-                            ),
                             modifier = Modifier
                                 .align(Alignment.End)
                                 .tvFocusBorder()
+                                .testTag("save_http_headers_button")
                         ) {
-                            Text("Başlıkları Kaydet")
+                            Icon(
+                                imageVector = AppIcons.save,
+                                contentDescription = "HTTP Başlıklarını Kaydet",
+                                tint = palette.primary
+                            )
                         }
                     }
                 }
@@ -718,22 +844,13 @@ fun SettingsScreen(
             // 7. Çökme Günlüğü (Crash Logger)
             item { SectionTitle("Sistem ve Çökme Günlüğü") }
             item {
-                Button(
+                SettingsActionRow(
+                    icon = AppIcons.bugReport,
+                    title = "Çökme Kayıtları",
+                    subtitle = "Hata ve oynatıcı günlüklerini görüntüle veya paylaş",
                     onClick = { showCrashLogsDialog = true },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.primary,
-                        contentColor = PureBlack
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .tvFocusBorder()
-                        .testTag("view_crash_logs_button")
-                ) {
-                    Icon(AppIcons.bugReport, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Çökme Kayıtlarını Görüntüle ve Paylaş")
-                }
+                    testTag = "view_crash_logs_button"
+                )
             }
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
@@ -746,6 +863,10 @@ fun SettingsScreen(
             onUnhide = { viewModel.unhideChannel(it) },
             onUnhideAll = {
                 viewModel.unhideAllChannels()
+                showHiddenDialog = false
+            },
+            onDeleteAllHidden = {
+                viewModel.deleteAllHiddenChannels()
                 showHiddenDialog = false
             }
         )
@@ -760,12 +881,111 @@ fun SettingsScreen(
     if (showExternalPrefDialog) {
         DefaultExternalPlayerDialog(
             currentPackage = settings.externalPlayerPackage,
+            savedCustomPackages = settings.customExternalPlayerPackages.toList().sorted(),
+            onAddCustomPackage = { pkg -> viewModel.addCustomExternalPlayerPackage(pkg) },
+            onRemoveCustomPackage = { pkg -> viewModel.removeCustomExternalPlayerPackage(pkg) },
             onSelect = { pkg ->
                 viewModel.setExternalPlayerPackage(pkg)
                 showExternalPrefDialog = false
             },
             onDismiss = { showExternalPrefDialog = false }
         )
+    }
+
+    if (showWatchHistoryDialog) {
+        WatchHistoryDialog(
+            history = recentWatchHistory,
+            onResume = onResumeHistory,
+            onDeleteItem = { id -> viewModel.deleteWatchHistoryItem(id) },
+            onClearAll = { viewModel.clearWatchHistory() },
+            onDismiss = { showWatchHistoryDialog = false }
+        )
+    }
+
+    if (showSqlDialog) {
+        SqlDatabaseDialog(
+            stats = sqlStats,
+            queryResult = sqlQueryResult,
+            onRefreshStats = { viewModel.refreshSqlStats() },
+            onOptimize = { viewModel.optimizeDatabase() },
+            onExportBackup = { onExported -> viewModel.exportDatabaseBackup(onExported) },
+            onClearEpg = { viewModel.clearAllEpgData() },
+            onClearHistory = { viewModel.clearWatchHistory() },
+            onRunQuery = { q -> viewModel.runSqlQuery(q) },
+            onClearResult = { viewModel.clearSqlQueryResult() },
+            onDismiss = { showSqlDialog = false }
+        )
+    }
+
+    if (showStalkerAddDialog) {
+        AddPlaylistDialog(
+            onDismiss = { showStalkerAddDialog = false },
+            onAddUrl = { name, url, epg -> viewModel.importPlaylistFromUrl(name, url, epg) },
+            onPickLocalM3u = { uri, fileName -> viewModel.importPickedM3uUri(uri, fileName) },
+            onAddStalker = { name, portalUrl, mac, epg -> viewModel.importStalkerPortal(name, portalUrl, mac, epg) },
+            initialTab = 2
+        )
+    }
+
+    if (showManagePlaylistsDialog) {
+        ManagePlaylistsDialog(
+            playlists = playlists,
+            selectedPlaylistId = selectedPlaylist?.id,
+            onDismiss = { showManagePlaylistsDialog = false },
+            onSelectPlaylist = { id ->
+                viewModel.selectPlaylist(id)
+                showManagePlaylistsDialog = false
+            },
+            onDeleteSelected = { ids ->
+                viewModel.deletePlaylists(ids)
+            }
+        )
+    }
+
+    if (showManageCategoriesDialog) {
+        ManageCategoriesDialog(
+            categories = categories,
+            blockedCategories = settings.blockedCategories.toList().sorted(),
+            onDismiss = { showManageCategoriesDialog = false },
+            onBlockCategories = { titles -> viewModel.blockCategories(titles) },
+            onDeleteCategories = { titles -> viewModel.deleteCategoriesPermanently(titles) },
+            onUnblockCategory = { title -> viewModel.unblockCategory(title) },
+            onUnblockAll = { viewModel.unblockAllCategories() }
+        )
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val palette = TivonTheme.colors
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, palette.surfaceBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvFocusBorder()
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = palette.primary, modifier = Modifier.size(24.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary)
+            }
+            Icon(AppIcons.chevronRight, contentDescription = null, tint = palette.textSecondary)
+        }
     }
 }
 
@@ -830,7 +1050,8 @@ private fun HiddenChannelsDialog(
     hiddenChannels: List<ChannelEntity>,
     onDismiss: () -> Unit,
     onUnhide: (ChannelEntity) -> Unit,
-    onUnhideAll: () -> Unit
+    onUnhideAll: () -> Unit,
+    onDeleteAllHidden: () -> Unit
 ) {
     val palette = TivonTheme.colors
     Dialog(onDismissRequest = onDismiss) {
@@ -884,20 +1105,496 @@ private fun HiddenChannelsDialog(
                                         Text(ch.name, color = palette.textPrimary, style = MaterialTheme.typography.titleMedium)
                                         Text(ch.groupTitle, color = palette.textDim, style = MaterialTheme.typography.bodySmall)
                                     }
-                                    TextButton(onClick = { onUnhide(ch) }) {
-                                        Text("Geri Getir", color = palette.primary)
+                                    IconButton(onClick = { onUnhide(ch) }) {
+                                        Icon(
+                                            imageVector = AppIcons.restore,
+                                            contentDescription = "Kanalı Geri Getir",
+                                            tint = palette.primary
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = onUnhideAll,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = PureBlack),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        Text("Tümünü Geri Getir")
+                        IconButton(onClick = onDeleteAllHidden) {
+                            Icon(
+                                imageVector = AppIcons.deleteForever,
+                                contentDescription = "Tüm Gizli Kanalları Sil",
+                                tint = LiveRed
+                            )
+                        }
+                        IconButton(onClick = onUnhideAll) {
+                            Icon(
+                                imageVector = AppIcons.restore,
+                                contentDescription = "Tüm Gizli Kanalları Geri Getir",
+                                tint = palette.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManagePlaylistsDialog(
+    playlists: List<PlaylistEntity>,
+    selectedPlaylistId: Long?,
+    onDismiss: () -> Unit,
+    onSelectPlaylist: (Long) -> Unit,
+    onDeleteSelected: (List<Long>) -> Unit
+) {
+    val palette = TivonTheme.colors
+    var checkedIds by remember(playlists) { mutableStateOf(emptySet<Long>()) }
+    val allSelected = playlists.isNotEmpty() && checkedIds.size == playlists.size
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = palette.surfaceElevated,
+            border = BorderStroke(1.dp, palette.surfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 540.dp)
+                .testTag("manage_playlists_dialog")
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Çalma Listelerini Yönet",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.primary
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(AppIcons.close, contentDescription = "Kapat", tint = palette.textSecondary)
+                    }
+                }
+                HorizontalDivider(color = palette.surfaceBorder)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                if (playlists.isEmpty()) {
+                    Text(
+                        text = "Kayıtlı çalma listesi bulunmuyor.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                        modifier = Modifier.padding(vertical = 24.dp)
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    checkedIds = if (allSelected) emptySet() else playlists.map { it.id }.toSet()
+                                }
+                            ) {
+                                Icon(
+                                    AppIcons.selectAll,
+                                    contentDescription = if (allSelected) "Seçimi Kaldır" else "Tümünü Seç",
+                                    tint = palette.primary
+                                )
+                            }
+                            Text(
+                                text = "${checkedIds.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = palette.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (checkedIds.isNotEmpty()) {
+                                    onDeleteSelected(checkedIds.toList())
+                                    checkedIds = emptySet()
+                                }
+                            },
+                            enabled = checkedIds.isNotEmpty(),
+                            modifier = Modifier.testTag("bulk_delete_playlists_button")
+                        ) {
+                            Icon(
+                                AppIcons.deleteForever,
+                                contentDescription = "Seçili Listeleri Sil",
+                                tint = if (checkedIds.isNotEmpty()) LiveRed else palette.textDim
+                            )
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(playlists, key = { it.id }) { pl ->
+                            val isChecked = pl.id in checkedIds
+                            val isActive = pl.id == selectedPlaylistId
+                            val typeBadge = when (pl.sourceType) {
+                                StalkerPortalClient.SOURCE_TYPE_STALKER -> "MAC Stalker"
+                                "LOCAL_URI" -> "Yerel Dosya"
+                                else -> "M3U URL"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isChecked) palette.container else palette.surfaceCard,
+                                border = BorderStroke(1.dp, if (isChecked || isActive) palette.primary else palette.surfaceBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        checkedIds = if (isChecked) checkedIds - pl.id else checkedIds + pl.id
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            checkedIds = if (checked) checkedIds + pl.id else checkedIds - pl.id
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = palette.primary,
+                                            uncheckedColor = palette.textSecondary,
+                                            checkmarkColor = PureBlack
+                                        )
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = pl.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = if (isActive) palette.primary else palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "$typeBadge • ${pl.channelCount} kanal" + if (isActive) " • Aktif" else "",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textDim
+                                        )
+                                    }
+                                    if (!isActive) {
+                                        IconButton(onClick = { onSelectPlaylist(pl.id) }) {
+                                            Icon(
+                                                imageVector = AppIcons.playArrow,
+                                                contentDescription = "Listeyi Aç",
+                                                tint = palette.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManageCategoriesDialog(
+    categories: List<CategorySummary>,
+    blockedCategories: List<String>,
+    onDismiss: () -> Unit,
+    onBlockCategories: (List<String>) -> Unit,
+    onDeleteCategories: (List<String>) -> Unit,
+    onUnblockCategory: (String) -> Unit,
+    onUnblockAll: () -> Unit
+) {
+    val palette = TivonTheme.colors
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedCategories by remember(categories) { mutableStateOf(emptySet<String>()) }
+    var customBlockInput by remember { mutableStateOf("") }
+    val allSelected = categories.isNotEmpty() && selectedCategories.size == categories.size
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = palette.surfaceElevated,
+            border = BorderStroke(1.dp, palette.surfaceBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .testTag("manage_categories_dialog")
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Kategori Engelleme ve Silme",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.primary
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(AppIcons.close, contentDescription = "Kapat", tint = palette.textSecondary)
+                    }
+                }
+
+                TabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = PureBlack,
+                    contentColor = palette.primary,
+                    indicator = { tabPositions ->
+                        TabRowDefaults.SecondaryIndicator(
+                            modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                            color = palette.primary
+                        )
+                    }
+                ) {
+                    Tab(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        text = { Text("Aktif (${categories.size})") }
+                    )
+                    Tab(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        text = { Text("Engellenenler (${blockedCategories.size})") }
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (selectedTab == 0) {
+                    if (categories.isEmpty()) {
+                        Text(
+                            text = "Aktif listede kategori bulunmuyor.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(vertical = 24.dp)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        selectedCategories = if (allSelected) {
+                                            emptySet()
+                                        } else {
+                                            categories.map { it.groupTitle }.toSet()
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        AppIcons.selectAll,
+                                        contentDescription = if (allSelected) "Seçimi Kaldır" else "Tümünü Seç",
+                                        tint = palette.primary
+                                    )
+                                }
+                                Text(
+                                    text = "${selectedCategories.size}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = palette.primary
+                                )
+                            }
+                            Row {
+                                IconButton(
+                                    onClick = {
+                                        if (selectedCategories.isNotEmpty()) {
+                                            onBlockCategories(selectedCategories.toList())
+                                            selectedCategories = emptySet()
+                                        }
+                                    },
+                                    enabled = selectedCategories.isNotEmpty()
+                                ) {
+                                    Icon(
+                                        AppIcons.block,
+                                        contentDescription = "Seçili Kategorileri Engelle",
+                                        tint = if (selectedCategories.isNotEmpty()) palette.primary else palette.textDim
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (selectedCategories.isNotEmpty()) {
+                                            onDeleteCategories(selectedCategories.toList())
+                                            selectedCategories = emptySet()
+                                        }
+                                    },
+                                    enabled = selectedCategories.isNotEmpty()
+                                ) {
+                                    Icon(
+                                        AppIcons.deleteForever,
+                                        contentDescription = "Seçili Kategorileri Kalıcı Sil",
+                                        tint = if (selectedCategories.isNotEmpty()) LiveRed else palette.textDim
+                                    )
+                                }
+                            }
+                        }
+
+                        LazyColumn(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(categories, key = { it.groupTitle }) { cat ->
+                                val isChecked = cat.groupTitle in selectedCategories
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isChecked) palette.container else palette.surfaceCard,
+                                    border = BorderStroke(1.dp, if (isChecked) palette.primary else palette.surfaceBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedCategories = if (isChecked) {
+                                                selectedCategories - cat.groupTitle
+                                            } else {
+                                                selectedCategories + cat.groupTitle
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedCategories = if (checked) {
+                                                    selectedCategories + cat.groupTitle
+                                                } else {
+                                                    selectedCategories - cat.groupTitle
+                                                }
+                                            },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = palette.primary,
+                                                uncheckedColor = palette.textSecondary,
+                                                checkmarkColor = PureBlack
+                                            )
+                                        )
+                                        Text(
+                                            text = cat.groupTitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "${cat.channelCount}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.primary,
+                                            modifier = Modifier.padding(end = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = customBlockInput,
+                            onValueChange = { customBlockInput = it },
+                            label = { Text("Kategori adı engelle") },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = palette.primary,
+                                unfocusedBorderColor = palette.surfaceBorder,
+                                focusedLabelColor = palette.primary,
+                                unfocusedLabelColor = palette.textSecondary,
+                                focusedTextColor = palette.textPrimary,
+                                unfocusedTextColor = palette.textPrimary
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                val trimmed = customBlockInput.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    onBlockCategories(listOf(trimmed))
+                                    customBlockInput = ""
+                                }
+                            },
+                            enabled = customBlockInput.isNotBlank()
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.add,
+                                contentDescription = "Kategori Engelle",
+                                tint = if (customBlockInput.isNotBlank()) palette.primary else palette.textDim
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    if (blockedCategories.isEmpty()) {
+                        Text(
+                            text = "Engellenmiş kategori bulunmuyor. Engellenen kategoriler liste yenilendiğinde de otomatik gizlenir.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(vertical = 20.dp)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(blockedCategories, key = { it }) { catName ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = palette.surfaceCard,
+                                    border = BorderStroke(1.dp, palette.surfaceBorder)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(AppIcons.block, null, tint = LiveRed, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = catName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = palette.textPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(onClick = { onUnblockCategory(catName) }) {
+                                            Icon(
+                                                imageVector = AppIcons.restore,
+                                                contentDescription = "Engeli Kaldır",
+                                                tint = palette.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        IconButton(
+                            onClick = onUnblockAll,
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.restore,
+                                contentDescription = "Tüm Engelleri Kaldır",
+                                tint = palette.primary
+                            )
+                        }
                     }
                 }
             }
@@ -908,59 +1605,225 @@ private fun HiddenChannelsDialog(
 @Composable
 private fun DefaultExternalPlayerDialog(
     currentPackage: String,
+    savedCustomPackages: List<String>,
+    onAddCustomPackage: (String) -> Unit,
+    onRemoveCustomPackage: (String) -> Unit,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val palette = TivonTheme.colors
     val players = remember { ExternalPlayerHelper.queryInstalledVideoPlayers(context) }
+    var manualPackage by remember { mutableStateOf("") }
+    var manualError by remember { mutableStateOf<String?>(null) }
+
+    val installedPkgSet = remember(players) { players.map { it.packageName }.toSet() }
+    val extraCustomPackages = remember(savedCustomPackages, installedPkgSet) {
+        savedCustomPackages.filter { it !in installedPkgSet }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = palette.surfaceElevated,
             border = BorderStroke(1.dp, palette.surfaceBorder),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 580.dp)
+                .testTag("default_external_player_dialog")
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text("Varsayılan Harici Oynatıcı", style = MaterialTheme.typography.titleLarge, color = palette.primary)
-                Spacer(modifier = Modifier.height(8.dp))
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelect(IpTvSettings.EXTERNAL_PLAYER_ASK) }
-                        .padding(vertical = 8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    RadioButton(
-                        selected = currentPackage == IpTvSettings.EXTERNAL_PLAYER_ASK,
-                        onClick = { onSelect(IpTvSettings.EXTERNAL_PLAYER_ASK) },
-                        colors = RadioButtonDefaults.colors(selectedColor = palette.primary)
+                    Text(
+                        text = "Varsayılan Harici Oynatıcı",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.primary,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text("Her Zaman Sor", color = palette.textPrimary)
+                    IconButton(onClick = onDismiss) {
+                        Icon(AppIcons.close, contentDescription = "Kapat", tint = palette.textSecondary)
+                    }
                 }
-                players.forEach { app ->
+                HorizontalDivider(color = palette.surfaceBorder)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelect(app.packageName) }
-                            .padding(vertical = 8.dp)
+                            .clickable { onSelect(IpTvSettings.EXTERNAL_PLAYER_ASK) }
+                            .padding(vertical = 6.dp)
                     ) {
                         RadioButton(
-                            selected = currentPackage == app.packageName,
-                            onClick = { onSelect(app.packageName) },
+                            selected = currentPackage == IpTvSettings.EXTERNAL_PLAYER_ASK,
+                            onClick = { onSelect(IpTvSettings.EXTERNAL_PLAYER_ASK) },
                             colors = RadioButtonDefaults.colors(selectedColor = palette.primary)
                         )
-                        Column {
-                            Text(app.appName, color = palette.textPrimary)
-                            Text(app.packageName, color = palette.textDim, style = MaterialTheme.typography.labelSmall)
+                        Text("Her Zaman Sor", color = palette.textPrimary)
+                    }
+
+                    if (players.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = palette.container,
+                            border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Otomatik harici oynatıcı bulunamadı. Aşağıdan uygulamanın paket adını manuel girin (örn: org.videolan.vlc).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textPrimary,
+                                modifier = Modifier.padding(10.dp)
+                            )
                         }
                     }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-                    Text("Kapat", color = palette.textSecondary)
+
+                    players.forEach { app ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(app.packageName) }
+                                .padding(vertical = 6.dp)
+                        ) {
+                            RadioButton(
+                                selected = currentPackage == app.packageName,
+                                onClick = { onSelect(app.packageName) },
+                                colors = RadioButtonDefaults.colors(selectedColor = palette.primary)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(app.appName, color = palette.textPrimary)
+                                Text(app.packageName, color = palette.textDim, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    if (extraCustomPackages.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Özel Paket Adları",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.primary
+                        )
+                        extraCustomPackages.forEach { pkg ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(pkg) }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                RadioButton(
+                                    selected = currentPackage == pkg,
+                                    onClick = { onSelect(pkg) },
+                                    colors = RadioButtonDefaults.colors(selectedColor = palette.primary)
+                                )
+                                Text(
+                                    text = pkg,
+                                    color = palette.textPrimary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                IconButton(onClick = { onRemoveCustomPackage(pkg) }) {
+                                    Icon(
+                                        imageVector = AppIcons.delete,
+                                        contentDescription = "Paket Adını Sil",
+                                        tint = LiveRed
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(color = palette.surfaceBorder)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = manualPackage,
+                            onValueChange = {
+                                manualPackage = it
+                                manualError = null
+                            },
+                            label = { Text("Paket Adı") },
+                            placeholder = { Text("org.videolan.vlc", color = palette.textDim) },
+                            isError = manualError != null,
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = palette.primary,
+                                unfocusedBorderColor = palette.surfaceBorder,
+                                focusedLabelColor = palette.primary,
+                                unfocusedLabelColor = palette.textSecondary,
+                                focusedTextColor = palette.textPrimary,
+                                unfocusedTextColor = palette.textPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("default_manual_package_input")
+                        )
+                        IconButton(
+                            onClick = {
+                                val pkg = manualPackage.trim()
+                                if (!ExternalPlayerHelper.isValidPackageName(pkg)) {
+                                    manualError = "Geçersiz paket adı"
+                                    return@IconButton
+                                }
+                                onAddCustomPackage(pkg)
+                                manualPackage = ""
+                            },
+                            modifier = Modifier.testTag("default_add_custom_package_button")
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.add,
+                                contentDescription = "Listeye Ekle",
+                                tint = palette.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val pkg = manualPackage.trim()
+                                if (!ExternalPlayerHelper.isValidPackageName(pkg)) {
+                                    manualError = "Geçersiz paket adı"
+                                    return@IconButton
+                                }
+                                onAddCustomPackage(pkg)
+                                onSelect(pkg)
+                            },
+                            modifier = Modifier.testTag("default_select_custom_package_button")
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.check,
+                                contentDescription = "Varsayılan Yap",
+                                tint = palette.primary
+                            )
+                        }
+                    }
+                    if (manualError != null) {
+                        Text(
+                            text = manualError.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LiveRed
+                        )
+                    }
                 }
             }
         }
@@ -1027,32 +1890,32 @@ private fun CrashLogsDialog(onDismiss: () -> Unit) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        OutlinedButton(
+                        IconButton(
                             onClick = {
                                 CrashLogger.deleteCrashLog(viewing.file)
                                 logs = CrashLogger.listCrashLogs(context)
                                 selectedLog = null
-                            },
-                            border = BorderStroke(1.dp, LiveRed),
-                            modifier = Modifier.weight(1f)
+                            }
                         ) {
-                            Icon(AppIcons.delete, null, tint = LiveRed, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Sil", color = LiveRed)
+                            Icon(
+                                imageVector = AppIcons.deleteForever,
+                                contentDescription = "Çökme Kaydını Sil",
+                                tint = LiveRed
+                            )
                         }
-                        Button(
+                        IconButton(
                             onClick = {
                                 val intent = CrashLogger.createShareIntent(context, viewing.file)
                                 context.startActivity(Intent.createChooser(intent, "Çökme Kaydını Paylaş"))
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = PureBlack),
-                            modifier = Modifier.weight(1f)
+                            }
                         ) {
-                            Icon(AppIcons.share, null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Paylaş")
+                            Icon(
+                                imageVector = AppIcons.share,
+                                contentDescription = "Çökme Kaydını Paylaş",
+                                tint = palette.primary
+                            )
                         }
                     }
                 } else {
@@ -1107,16 +1970,19 @@ private fun CrashLogsDialog(onDismiss: () -> Unit) {
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        OutlinedButton(
+                        Spacer(modifier = Modifier.height(6.dp))
+                        IconButton(
                             onClick = {
                                 CrashLogger.clearAllLogs(context)
                                 logs = emptyList()
                             },
-                            border = BorderStroke(1.dp, LiveRed),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.align(Alignment.End)
                         ) {
-                            Text("Tüm Kayıtları Temizle", color = LiveRed)
+                            Icon(
+                                imageVector = AppIcons.deleteForever,
+                                contentDescription = "Tüm Çökme Kayıtlarını Temizle",
+                                tint = LiveRed
+                            )
                         }
                     }
                 }

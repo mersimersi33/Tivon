@@ -10,6 +10,9 @@ import com.example.data.local.ChannelEntity
 import com.example.data.local.ChannelEpgStatus
 import com.example.data.local.EpgProgramEntity
 import com.example.data.local.PlaylistEntity
+import com.example.data.local.SqlQueryResult
+import com.example.data.local.SqlTableStats
+import com.example.data.local.WatchHistoryEntity
 import com.example.data.preferences.BufferPreset
 import com.example.data.preferences.DecoderMode
 import com.example.data.preferences.IpTvSettings
@@ -68,6 +71,18 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _epgSheetPrograms = MutableStateFlow<List<EpgProgramEntity>>(emptyList())
     val epgSheetPrograms: StateFlow<List<EpgProgramEntity>> = _epgSheetPrograms.asStateFlow()
+
+    val latestWatchHistory: StateFlow<WatchHistoryEntity?> = repo.latestWatchHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val recentWatchHistory: StateFlow<List<WatchHistoryEntity>> = repo.recentWatchHistoryFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _sqlStats = MutableStateFlow(SqlTableStats())
+    val sqlStats: StateFlow<SqlTableStats> = _sqlStats.asStateFlow()
+
+    private val _sqlQueryResult = MutableStateFlow<SqlQueryResult?>(null)
+    val sqlQueryResult: StateFlow<SqlQueryResult?> = _sqlQueryResult.asStateFlow()
 
     private val selectedPlaylistIdFlow = repo.selectedPlaylistFlow
 
@@ -150,7 +165,8 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
                 name = name,
                 url = url,
                 customEpgUrl = epgUrl,
-                userAgent = settings.value.customUserAgent
+                userAgent = settings.value.customUserAgent,
+                blockedCategories = settings.value.blockedCategories
             )
             _isLoading.value = false
             result.onSuccess { pl ->
@@ -162,13 +178,38 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun importStalkerPortal(name: String, portalUrl: String, macAddress: String, epgUrl: String? = null) {
+        viewModelScope.launch {
+            _isLoading.value = true
+            val result = repo.importStalkerPortal(
+                name = name,
+                portalUrl = portalUrl,
+                macAddress = macAddress,
+                customEpgUrl = epgUrl,
+                blockedCategories = settings.value.blockedCategories
+            )
+            _isLoading.value = false
+            result.onSuccess { (pl, expiry) ->
+                _openedCategory.value = null
+                val expSuffix = if (!expiry.isNullOrBlank()) " • Bitiş: $expiry" else ""
+                _feedbackMessage.value = "'${pl.name}' bağlandı (${pl.channelCount} kanal$expSuffix)."
+            }.onFailure { err ->
+                _feedbackMessage.value = "Stalker Hatası: ${err.localizedMessage ?: "Portala bağlanılamadı"}"
+            }
+        }
+    }
+
+    suspend fun resolvePlayableUrl(rawUrl: String): String =
+        repo.resolvePlayableStreamUrl(rawUrl)
+
     fun importPlaylistFromLocalUri(name: String, uriOrPath: String, epgUrl: String? = null) {
         viewModelScope.launch {
             _isLoading.value = true
             val result = repo.importPlaylistFromLocalFile(
                 name = name,
                 uriOrPath = uriOrPath,
-                customEpgUrl = epgUrl
+                customEpgUrl = epgUrl,
+                blockedCategories = settings.value.blockedCategories
             )
             _isLoading.value = false
             result.onSuccess { pl ->
@@ -201,7 +242,11 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
         val pl = uiState.value.selectedPlaylist ?: return
         viewModelScope.launch {
             _isLoading.value = true
-            val res = repo.refreshPlaylist(pl, settings.value.customUserAgent)
+            val res = repo.refreshPlaylist(
+                playlist = pl,
+                userAgent = settings.value.customUserAgent,
+                blockedCategories = settings.value.blockedCategories
+            )
             _isLoading.value = false
             res.onSuccess { updated ->
                 _feedbackMessage.value = "Liste güncellendi (${updated.channelCount} kanal)."
@@ -238,10 +283,27 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deletePlaylists(playlistIds: List<Long>) {
+        if (playlistIds.isEmpty()) return
+        viewModelScope.launch {
+            repo.deletePlaylists(playlistIds)
+            _openedCategory.value = null
+            _feedbackMessage.value = "${playlistIds.size} çalma listesi silindi."
+        }
+    }
+
     fun hideChannel(channel: ChannelEntity) {
         viewModelScope.launch {
             repo.hideChannel(channel.id)
             _feedbackMessage.value = "'${channel.name}' gizlendi. Ayarlardan geri getirebilirsiniz."
+        }
+    }
+
+    fun hideChannels(channelIds: List<Long>) {
+        if (channelIds.isEmpty()) return
+        viewModelScope.launch {
+            repo.hideChannels(channelIds)
+            _feedbackMessage.value = "${channelIds.size} kanal gizlendi."
         }
     }
 
@@ -259,12 +321,56 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun hideCategory(groupTitle: String) {
+    fun deleteAllHiddenChannels() {
         val pl = uiState.value.selectedPlaylist ?: return
         viewModelScope.launch {
-            repo.hideCategory(pl.id, groupTitle)
-            if (_openedCategory.value == groupTitle) _openedCategory.value = null
-            _feedbackMessage.value = "'$groupTitle' kategorisi gizlendi."
+            repo.deleteAllHiddenChannels(pl.id)
+            _feedbackMessage.value = "Tüm gizlenen kanallar kalıcı olarak silindi."
+        }
+    }
+
+    fun hideCategory(groupTitle: String) {
+        blockCategories(listOf(groupTitle))
+    }
+
+    fun blockCategories(groupTitles: List<String>) {
+        if (groupTitles.isEmpty()) return
+        val pl = uiState.value.selectedPlaylist
+        viewModelScope.launch {
+            settingsDataStore.blockCategories(groupTitles)
+            if (pl != null) {
+                repo.hideCategories(pl.id, groupTitles)
+                if (_openedCategory.value in groupTitles) _openedCategory.value = null
+            }
+            _feedbackMessage.value = if (groupTitles.size == 1) {
+                "'${groupTitles.first()}' kategorisi engellendi / gizlendi."
+            } else {
+                "${groupTitles.size} kategori engellendi / gizlendi."
+            }
+        }
+    }
+
+    fun unblockCategory(groupTitle: String) {
+        val pl = uiState.value.selectedPlaylist
+        viewModelScope.launch {
+            settingsDataStore.unblockCategory(groupTitle)
+            if (pl != null) {
+                repo.unhideCategory(pl.id, groupTitle)
+            }
+            _feedbackMessage.value = "'$groupTitle' kategori engeli kaldırıldı."
+        }
+    }
+
+    fun unblockAllCategories() {
+        val pl = uiState.value.selectedPlaylist
+        val blocked = settings.value.blockedCategories.toList()
+        viewModelScope.launch {
+            settingsDataStore.unblockAllCategories()
+            if (pl != null && blocked.isNotEmpty()) {
+                repo.hideCategories(pl.id, emptyList())
+                blocked.forEach { repo.unhideCategory(pl.id, it) }
+            }
+            _feedbackMessage.value = "Tüm kategori engelleri kaldırıldı."
         }
     }
 
@@ -275,12 +381,29 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deleteChannelsPermanently(channelIds: List<Long>) {
+        if (channelIds.isEmpty()) return
+        viewModelScope.launch {
+            repo.deleteChannelsPermanently(channelIds)
+            _feedbackMessage.value = "${channelIds.size} kanal kalıcı olarak silindi."
+        }
+    }
+
     fun deleteCategoryPermanently(groupTitle: String) {
+        deleteCategoriesPermanently(listOf(groupTitle))
+    }
+
+    fun deleteCategoriesPermanently(groupTitles: List<String>) {
+        if (groupTitles.isEmpty()) return
         val pl = uiState.value.selectedPlaylist ?: return
         viewModelScope.launch {
-            repo.deleteCategoryPermanently(pl.id, groupTitle)
-            if (_openedCategory.value == groupTitle) _openedCategory.value = null
-            _feedbackMessage.value = "'$groupTitle' kategorisi kalıcı olarak silindi."
+            repo.deleteCategoriesPermanently(pl.id, groupTitles)
+            if (_openedCategory.value in groupTitles) _openedCategory.value = null
+            _feedbackMessage.value = if (groupTitles.size == 1) {
+                "'${groupTitles.first()}' kategorisi kalıcı olarak silindi."
+            } else {
+                "${groupTitles.size} kategori kalıcı olarak silindi."
+            }
         }
     }
 
@@ -323,4 +446,86 @@ class IpTvViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeColor(color: com.example.data.preferences.ThemeAccentColor) = viewModelScope.launch { settingsDataStore.setThemeColor(color) }
     fun setRotationButtonPosition(pos: com.example.data.preferences.RotationButtonPosition) = viewModelScope.launch { settingsDataStore.setRotationButtonPosition(pos) }
     fun setIconStyle(style: com.example.data.preferences.AppIconStyle) = viewModelScope.launch { settingsDataStore.setIconStyle(style) }
+    fun setFullScreenMode(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setFullScreenMode(enabled) }
+    fun setRememberLastWatched(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setRememberLastWatched(enabled) }
+    fun setAutoResumeLastWatched(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoResumeLastWatched(enabled) }
+    fun addCustomExternalPlayerPackage(pkg: String) = viewModelScope.launch {
+        settingsDataStore.addCustomExternalPlayerPackage(pkg)
+    }
+    fun removeCustomExternalPlayerPackage(pkg: String) = viewModelScope.launch {
+        settingsDataStore.removeCustomExternalPlayerPackage(pkg)
+    }
+
+    // Watch History (SQLite)
+    fun recordWatchHistory(
+        title: String,
+        streamUrl: String,
+        channel: ChannelEntity?,
+        isSingleMedia: Boolean
+    ) {
+        if (!settings.value.rememberLastWatched) return
+        if (streamUrl.isBlank()) return
+        viewModelScope.launch {
+            repo.recordWatchHistory(
+                WatchHistoryEntity(
+                    playlistId = channel?.playlistId ?: (uiState.value.selectedPlaylist?.id ?: 0L),
+                    channelId = channel?.id ?: 0L,
+                    title = title.ifBlank { "Yayın" },
+                    streamUrl = streamUrl,
+                    groupTitle = channel?.groupTitle.orEmpty(),
+                    tvgLogo = channel?.tvgLogo.orEmpty(),
+                    userAgent = channel?.userAgent,
+                    referer = channel?.referer,
+                    isSingleMedia = isSingleMedia
+                )
+            )
+        }
+    }
+
+    fun deleteWatchHistoryItem(id: Long) = viewModelScope.launch {
+        repo.deleteWatchHistoryItem(id)
+    }
+
+    fun clearWatchHistory() = viewModelScope.launch {
+        repo.clearWatchHistory()
+        refreshSqlStats()
+        _feedbackMessage.value = "İzleme geçmişi temizlendi."
+    }
+
+    // SQL Tools
+    fun refreshSqlStats() = viewModelScope.launch {
+        _sqlStats.value = repo.getSqlTableStats()
+    }
+
+    fun runSqlQuery(query: String) = viewModelScope.launch {
+        _sqlQueryResult.value = repo.runReadOnlySqlQuery(query)
+    }
+
+    fun clearSqlQueryResult() {
+        _sqlQueryResult.value = null
+    }
+
+    fun optimizeDatabase() = viewModelScope.launch {
+        repo.optimizeDatabase().onSuccess {
+            refreshSqlStats()
+            _feedbackMessage.value = "SQLite veritabanı optimize edildi (VACUUM)."
+        }.onFailure { err ->
+            _feedbackMessage.value = "Optimizasyon hatası: ${err.localizedMessage}"
+        }
+    }
+
+    fun exportDatabaseBackup(onExported: (java.io.File) -> Unit) = viewModelScope.launch {
+        repo.exportDatabaseBackup().onSuccess { file ->
+            onExported(file)
+            _feedbackMessage.value = "SQL yedeği oluşturuldu: ${file.name}"
+        }.onFailure { err ->
+            _feedbackMessage.value = "Yedekleme hatası: ${err.localizedMessage}"
+        }
+    }
+
+    fun clearAllEpgData() = viewModelScope.launch {
+        repo.clearAllEpgData()
+        refreshSqlStats()
+        _feedbackMessage.value = "Tüm EPG SQL kayıtları temizlendi."
+    }
 }

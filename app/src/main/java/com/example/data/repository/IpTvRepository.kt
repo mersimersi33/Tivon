@@ -8,9 +8,15 @@ import com.example.data.local.ChannelEpgStatus
 import com.example.data.local.EpgChannelEntity
 import com.example.data.local.EpgProgramEntity
 import com.example.data.local.IpTvDao
+import com.example.data.local.IpTvDatabase
 import com.example.data.local.PlaylistEntity
+import com.example.data.local.SqlQueryResult
+import com.example.data.local.SqlTableStats
+import com.example.data.local.WatchHistoryEntity
 import com.example.parser.M3uParser
 import com.example.parser.XmltvEpgParser
+import com.example.stalker.StalkerPortalClient
+import com.example.stalker.StalkerPortalConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -23,7 +29,8 @@ import java.util.concurrent.TimeUnit
 
 class IpTvRepository(
     private val context: Context,
-    private val dao: IpTvDao
+    private val dao: IpTvDao,
+    private val database: IpTvDatabase = IpTvDatabase.getInstance(context)
 ) {
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -37,6 +44,9 @@ class IpTvRepository(
 
     fun observeCategories(playlistId: Long): Flow<List<CategorySummary>> =
         dao.observeCategories(playlistId)
+
+    fun observeAllCategories(playlistId: Long): Flow<List<CategorySummary>> =
+        dao.observeAllCategoriesIncludingHidden(playlistId)
 
     fun observeVisibleChannels(playlistId: Long): Flow<List<ChannelEntity>> =
         dao.observeVisibleChannels(playlistId)
@@ -128,7 +138,8 @@ class IpTvRepository(
         name: String,
         url: String,
         customEpgUrl: String? = null,
-        userAgent: String = "IpTv/1.0"
+        userAgent: String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        blockedCategories: Set<String> = emptySet()
     ): Result<PlaylistEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanUrl = url.trim()
@@ -160,7 +171,8 @@ class IpTvRepository(
                     error("Çalma listesinde geçerli kanal bulunamadı.")
                 }
 
-                dao.replacePlaylistChannels(playlistId, parsed.channels)
+                val filteredChannels = applyBlockedCategories(parsed.channels, blockedCategories)
+                dao.replacePlaylistChannels(playlistId, filteredChannels)
                 dao.selectPlaylist(playlistId)
 
                 val resolvedEpg = customEpgUrl?.takeIf { it.isNotBlank() }
@@ -182,7 +194,8 @@ class IpTvRepository(
     suspend fun importPlaylistFromLocalFile(
         name: String,
         uriOrPath: String,
-        customEpgUrl: String? = null
+        customEpgUrl: String? = null,
+        blockedCategories: Set<String> = emptySet()
     ): Result<PlaylistEntity> = withContext(Dispatchers.IO) {
         runCatching {
             val existing = dao.getPlaylistBySourceUri(uriOrPath)
@@ -205,7 +218,8 @@ class IpTvRepository(
                 error("M3U dosyasında geçerli kanal bulunamadı.")
             }
 
-            dao.replacePlaylistChannels(playlistId, parsed.channels)
+            val filteredChannels = applyBlockedCategories(parsed.channels, blockedCategories)
+            dao.replacePlaylistChannels(playlistId, filteredChannels)
             dao.selectPlaylist(playlistId)
 
             val resolvedEpg = customEpgUrl?.takeIf { it.isNotBlank() }
@@ -220,11 +234,93 @@ class IpTvRepository(
         }
     }
 
-    suspend fun refreshPlaylist(playlist: PlaylistEntity, userAgent: String = "IpTv/1.0"): Result<PlaylistEntity> {
-        return if (playlist.sourceType == "URL") {
-            importPlaylistFromUrl(playlist.name, playlist.sourceUri, playlist.epgUrl, userAgent)
+    suspend fun importStalkerPortal(
+        name: String,
+        portalUrl: String,
+        macAddress: String,
+        customEpgUrl: String? = null,
+        blockedCategories: Set<String> = emptySet()
+    ): Result<Pair<PlaylistEntity, String?>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val config = StalkerPortalConfig(
+                portalUrl = portalUrl.trim(),
+                macAddress = StalkerPortalClient.normalizeMacAddress(macAddress)
+            )
+            val sourceUri = StalkerPortalClient.buildSourceUri(config)
+            val existing = dao.getPlaylistBySourceUri(sourceUri)
+            val resolvedName = name.ifBlank {
+                "Stalker (${config.macAddress.takeLast(8)})"
+            }
+            val playlistId = existing?.id ?: dao.insertPlaylist(
+                PlaylistEntity(
+                    name = resolvedName,
+                    sourceType = StalkerPortalClient.SOURCE_TYPE_STALKER,
+                    sourceUri = sourceUri,
+                    epgUrl = customEpgUrl?.takeIf { it.isNotBlank() },
+                    isSelected = true
+                )
+            )
+
+            val loaded = try {
+                StalkerPortalClient.loadPortalChannels(config, playlistId)
+            } catch (e: Exception) {
+                if (existing == null) dao.deletePlaylist(playlistId)
+                throw e
+            }
+
+            val filteredChannels = applyBlockedCategories(loaded.channels, blockedCategories)
+            dao.replacePlaylistChannels(playlistId, filteredChannels)
+            dao.selectPlaylist(playlistId)
+
+            val resolvedEpg = customEpgUrl?.takeIf { it.isNotBlank() } ?: existing?.epgUrl
+            if (!resolvedEpg.isNullOrBlank()) {
+                dao.updatePlaylistEpgUrl(playlistId, resolvedEpg)
+                runCatching { refreshEpgForPlaylist(playlistId, resolvedEpg) }
+            }
+
+            val saved = dao.getPlaylistById(playlistId)!!
+            saved to loaded.info.expiryDate
+        }
+    }
+
+    suspend fun refreshPlaylist(
+        playlist: PlaylistEntity,
+        userAgent: String,
+        blockedCategories: Set<String> = emptySet()
+    ): Result<PlaylistEntity> {
+        return when (playlist.sourceType) {
+            "URL" -> importPlaylistFromUrl(playlist.name, playlist.sourceUri, playlist.epgUrl, userAgent, blockedCategories)
+            StalkerPortalClient.SOURCE_TYPE_STALKER -> {
+                val cfg = StalkerPortalClient.parseSourceUri(playlist.sourceUri)
+                    ?: return Result.failure(IllegalStateException("Geçersiz Stalker portal yapılandırması"))
+                importStalkerPortal(playlist.name, cfg.portalUrl, cfg.macAddress, playlist.epgUrl, blockedCategories)
+                    .map { it.first }
+            }
+            else -> importPlaylistFromLocalFile(playlist.name, playlist.sourceUri, playlist.epgUrl, blockedCategories)
+        }
+    }
+
+    suspend fun resolvePlayableStreamUrl(rawUrl: String): String = withContext(Dispatchers.IO) {
+        if (StalkerPortalClient.isStalkerStreamRef(rawUrl)) {
+            StalkerPortalClient.resolvePlayableStreamUrl(rawUrl)
         } else {
-            importPlaylistFromLocalFile(playlist.name, playlist.sourceUri, playlist.epgUrl)
+            rawUrl
+        }
+    }
+
+    private fun applyBlockedCategories(
+        channels: List<ChannelEntity>,
+        blockedCategories: Set<String>
+    ): List<ChannelEntity> {
+        if (blockedCategories.isEmpty()) return channels
+        val blockedLower = blockedCategories.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        if (blockedLower.isEmpty()) return channels
+        return channels.map { ch ->
+            if (ch.groupTitle.trim().lowercase() in blockedLower) {
+                ch.copy(isHidden = true)
+            } else {
+                ch
+            }
         }
     }
 
@@ -268,9 +364,30 @@ class IpTvRepository(
 
     suspend fun selectPlaylist(playlistId: Long) = dao.selectPlaylist(playlistId)
 
-    suspend fun deletePlaylist(playlistId: Long) = dao.deletePlaylist(playlistId)
+    suspend fun deletePlaylist(playlistId: Long) {
+        dao.deletePlaylist(playlistId)
+        ensureSelectedPlaylist()
+    }
+
+    suspend fun deletePlaylists(playlistIds: List<Long>) {
+        if (playlistIds.isEmpty()) return
+        dao.deletePlaylists(playlistIds)
+        ensureSelectedPlaylist()
+    }
+
+    private suspend fun ensureSelectedPlaylist() {
+        val next = dao.getFirstPlaylist()
+        if (next != null && !next.isSelected) {
+            dao.selectPlaylist(next.id)
+        }
+    }
 
     suspend fun hideChannel(channelId: Long) = dao.setChannelHidden(channelId, true)
+
+    suspend fun hideChannels(channelIds: List<Long>) {
+        if (channelIds.isEmpty()) return
+        channelIds.chunked(500).forEach { dao.setChannelsHidden(it, true) }
+    }
 
     suspend fun unhideChannel(channelId: Long) = dao.setChannelHidden(channelId, false)
 
@@ -279,18 +396,97 @@ class IpTvRepository(
     suspend fun hideCategory(playlistId: Long, groupTitle: String) =
         dao.setCategoryHidden(playlistId, groupTitle, true)
 
+    suspend fun hideCategories(playlistId: Long, groupTitles: List<String>) {
+        if (groupTitles.isEmpty()) return
+        groupTitles.chunked(200).forEach { dao.setCategoriesHidden(playlistId, it, true) }
+    }
+
+    suspend fun unhideCategory(playlistId: Long, groupTitle: String) =
+        dao.setCategoryHidden(playlistId, groupTitle, false)
+
     suspend fun toggleFavorite(channelId: Long, favorite: Boolean) =
         dao.setChannelFavorite(channelId, favorite)
 
     suspend fun deleteChannelPermanently(channelId: Long) =
         dao.deleteChannelPermanently(channelId)
 
+    suspend fun deleteChannelsPermanently(channelIds: List<Long>) {
+        if (channelIds.isEmpty()) return
+        channelIds.chunked(500).forEach { dao.deleteChannelsPermanently(it) }
+    }
+
     suspend fun deleteCategoryPermanently(playlistId: Long, groupTitle: String) =
         dao.deleteCategoryPermanently(playlistId, groupTitle)
+
+    suspend fun deleteCategoriesPermanently(playlistId: Long, groupTitles: List<String>) {
+        if (groupTitles.isEmpty()) return
+        groupTitles.chunked(200).forEach { dao.deleteCategoriesPermanently(playlistId, it) }
+    }
+
+    suspend fun deleteAllHiddenChannels(playlistId: Long) =
+        dao.deleteAllHiddenChannels(playlistId)
 
     suspend fun getVisibleChannelsOnce(playlistId: Long): List<ChannelEntity> =
         dao.getVisibleChannelsOnce(playlistId)
 
     suspend fun getChannelById(channelId: Long): ChannelEntity? =
         dao.getChannelById(channelId)
+
+    // Watch History (SQLite)
+    val latestWatchHistoryFlow: Flow<WatchHistoryEntity?> = dao.observeLatestWatchHistory()
+    val recentWatchHistoryFlow: Flow<List<WatchHistoryEntity>> = dao.observeRecentWatchHistory(30)
+
+    suspend fun getLatestWatchHistory(): WatchHistoryEntity? = withContext(Dispatchers.IO) {
+        dao.getLatestWatchHistory()
+    }
+
+    suspend fun recordWatchHistory(entry: WatchHistoryEntity) = withContext(Dispatchers.IO) {
+        dao.recordWatchHistory(entry.copy(watchedAtMs = System.currentTimeMillis()))
+    }
+
+    suspend fun deleteWatchHistoryItem(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteWatchHistoryById(id)
+    }
+
+    suspend fun clearWatchHistory() = withContext(Dispatchers.IO) {
+        dao.clearWatchHistory()
+    }
+
+    // SQLite Maintenance & Read-Only SQL Console
+    suspend fun getSqlTableStats(): SqlTableStats = withContext(Dispatchers.IO) {
+        val dbFile = database.getDatabaseFile(context)
+        SqlTableStats(
+            playlistCount = dao.getPlaylistCount(),
+            channelCount = dao.getTotalChannelCount(),
+            hiddenCount = dao.getTotalHiddenChannelCount(),
+            favoriteCount = dao.getTotalFavoriteChannelCount(),
+            epgProgramCount = dao.getTotalEpgProgramCount(),
+            watchHistoryCount = dao.getWatchHistoryCount(),
+            databaseSizeBytes = if (dbFile.exists()) dbFile.length() else 0L,
+            databasePath = dbFile.absolutePath
+        )
+    }
+
+    suspend fun runReadOnlySqlQuery(query: String): SqlQueryResult = withContext(Dispatchers.IO) {
+        database.runReadOnlySqlQuery(query)
+    }
+
+    suspend fun optimizeDatabase(): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            database.vacuumDatabase()
+            val dbFile = database.getDatabaseFile(context)
+            if (dbFile.exists()) dbFile.length() else 0L
+        }
+    }
+
+    suspend fun exportDatabaseBackup(): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            database.exportBackupFile(context)
+        }
+    }
+
+    suspend fun clearAllEpgData() = withContext(Dispatchers.IO) {
+        dao.deleteAllEpgPrograms()
+        dao.deleteAllEpgChannels()
+    }
 }

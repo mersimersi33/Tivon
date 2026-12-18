@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -34,14 +36,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +60,7 @@ import coil.compose.AsyncImage
 import com.example.data.local.CategorySummary
 import com.example.data.local.ChannelEntity
 import com.example.data.local.ChannelEpgStatus
+import com.example.data.local.WatchHistoryEntity
 import com.example.data.preferences.IpTvSettings
 import com.example.player.ExternalPlayerHelper
 import com.example.ui.components.AddPlaylistDialog
@@ -68,6 +74,7 @@ import com.example.ui.theme.TivonTheme
 import com.example.ui.viewmodel.ChannelTabMode
 import com.example.ui.viewmodel.IpTvBrowserUiState
 import com.example.ui.viewmodel.IpTvViewModel
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,16 +85,29 @@ fun ChannelBrowserScreen(
     settings: IpTvSettings,
     viewModel: IpTvViewModel,
     onPlayChannel: (ChannelEntity, List<ChannelEntity>) -> Unit,
+    latestWatchHistory: WatchHistoryEntity? = null,
+    onResumeHistory: (WatchHistoryEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val palette = TivonTheme.colors
+    val coroutineScope = rememberCoroutineScope()
     var showAddDialog by remember { mutableStateOf(false) }
     var showEpgDialog by remember { mutableStateOf(false) }
     var showPlaylistMenu by remember { mutableStateOf(false) }
-    var externalPlayerTarget by remember { mutableStateOf<ChannelEntity?>(null) }
+    var externalPlayerTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    if (uiState.tabMode == ChannelTabMode.FOLDERS && uiState.openedCategory != null) {
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedCategoryNames by remember { mutableStateOf(emptySet<String>()) }
+    var selectedChannelIds by remember { mutableStateOf(emptySet<Long>()) }
+
+    if (selectionMode) {
+        BackHandler {
+            selectionMode = false
+            selectedCategoryNames = emptySet()
+            selectedChannelIds = emptySet()
+        }
+    } else if (uiState.tabMode == ChannelTabMode.FOLDERS && uiState.openedCategory != null) {
         BackHandler {
             viewModel.openCategory(null)
         }
@@ -227,7 +247,36 @@ fun ChannelBrowserScreen(
                         }
                     }
 
+                    if (settings.rememberLastWatched && latestWatchHistory != null) {
+                        IconButton(
+                            onClick = { onResumeHistory(latestWatchHistory) },
+                            modifier = Modifier.testTag("resume_last_watched_button")
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.history,
+                                contentDescription = "Son İzlenen: ${latestWatchHistory.title}",
+                                tint = palette.primary
+                            )
+                        }
+                    }
+
                     if (uiState.selectedPlaylist != null) {
+                        IconButton(
+                            onClick = {
+                                selectionMode = !selectionMode
+                                if (!selectionMode) {
+                                    selectedCategoryNames = emptySet()
+                                    selectedChannelIds = emptySet()
+                                }
+                            },
+                            modifier = Modifier.testTag("toggle_bulk_select_button")
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.checklist,
+                                contentDescription = "Toplu Seçim",
+                                tint = if (selectionMode) palette.primary else palette.textSecondary
+                            )
+                        }
                         IconButton(
                             onClick = { showEpgDialog = true },
                             modifier = Modifier.testTag("epg_config_button")
@@ -369,6 +418,120 @@ fun ChannelBrowserScreen(
                             )
                         }
                     }
+                    val isFolderOverview = uiState.tabMode == ChannelTabMode.FOLDERS &&
+                        uiState.openedCategory == null &&
+                        uiState.searchQuery.isBlank()
+
+                    if (selectionMode) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val activeSelectionCount = if (isFolderOverview) selectedCategoryNames.size else selectedChannelIds.size
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = palette.container,
+                            border = BorderStroke(1.dp, palette.primary)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (isFolderOverview) {
+                                            selectedCategoryNames = if (selectedCategoryNames.size == filteredCategories.size) {
+                                                emptySet()
+                                            } else {
+                                                filteredCategories.map { it.groupTitle }.toSet()
+                                            }
+                                        } else {
+                                            selectedChannelIds = if (selectedChannelIds.size == filteredChannels.size) {
+                                                emptySet()
+                                            } else {
+                                                filteredChannels.map { it.id }.toSet()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("bulk_select_all_button")
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.selectAll,
+                                        contentDescription = "Tümünü Seç",
+                                        tint = palette.primary
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = PureBlack,
+                                    border = BorderStroke(1.dp, palette.primary.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        text = "$activeSelectionCount",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                IconButton(
+                                    onClick = {
+                                        if (isFolderOverview && selectedCategoryNames.isNotEmpty()) {
+                                            viewModel.blockCategories(selectedCategoryNames.toList())
+                                            selectedCategoryNames = emptySet()
+                                            selectionMode = false
+                                        } else if (!isFolderOverview && selectedChannelIds.isNotEmpty()) {
+                                            viewModel.hideChannels(selectedChannelIds.toList())
+                                            selectedChannelIds = emptySet()
+                                            selectionMode = false
+                                        }
+                                    },
+                                    enabled = activeSelectionCount > 0,
+                                    modifier = Modifier.testTag("bulk_hide_or_block_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFolderOverview) AppIcons.block else AppIcons.visibilityOff,
+                                        contentDescription = if (isFolderOverview) "Kategorileri Engelle" else "Kanalları Gizle",
+                                        tint = if (activeSelectionCount > 0) palette.primary else palette.textDim
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (isFolderOverview && selectedCategoryNames.isNotEmpty()) {
+                                            viewModel.deleteCategoriesPermanently(selectedCategoryNames.toList())
+                                            selectedCategoryNames = emptySet()
+                                            selectionMode = false
+                                        } else if (!isFolderOverview && selectedChannelIds.isNotEmpty()) {
+                                            viewModel.deleteChannelsPermanently(selectedChannelIds.toList())
+                                            selectedChannelIds = emptySet()
+                                            selectionMode = false
+                                        }
+                                    },
+                                    enabled = activeSelectionCount > 0,
+                                    modifier = Modifier.testTag("bulk_delete_selected_button")
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.deleteForever,
+                                        contentDescription = "Seçilenleri Sil",
+                                        tint = if (activeSelectionCount > 0) LiveRed else palette.textDim
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        selectionMode = false
+                                        selectedCategoryNames = emptySet()
+                                        selectedChannelIds = emptySet()
+                                    },
+                                    modifier = Modifier.testTag("bulk_close_button")
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.close,
+                                        contentDescription = "Seçim Modundan Çık",
+                                        tint = palette.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -391,9 +554,22 @@ fun ChannelBrowserScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredCategories, key = { it.groupTitle }) { category ->
+                        val isCatSelected = category.groupTitle in selectedCategoryNames
                         CategoryFolderRow(
                             category = category,
-                            onClick = { viewModel.openCategory(category.groupTitle) },
+                            selectionMode = selectionMode,
+                            isSelected = isCatSelected,
+                            onClick = {
+                                if (selectionMode) {
+                                    selectedCategoryNames = if (isCatSelected) {
+                                        selectedCategoryNames - category.groupTitle
+                                    } else {
+                                        selectedCategoryNames + category.groupTitle
+                                    }
+                                } else {
+                                    viewModel.openCategory(category.groupTitle)
+                                }
+                            },
                             onHideCategory = { viewModel.hideCategory(category.groupTitle) },
                             onDeleteCategory = { viewModel.deleteCategoryPermanently(category.groupTitle) }
                         )
@@ -416,35 +592,52 @@ fun ChannelBrowserScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(filteredChannels, key = { it.id }) { channel ->
+                        val isChSelected = channel.id in selectedChannelIds
                         ChannelListRow(
                             channel = channel,
                             epgStatus = uiState.epgMap[channel.id],
+                            selectionMode = selectionMode,
+                            isSelected = isChSelected,
                             onClick = {
-                                val categoryChannels = if (uiState.tabMode == ChannelTabMode.FOLDERS && uiState.openedCategory != null) {
-                                    filteredChannels
+                                if (selectionMode) {
+                                    selectedChannelIds = if (isChSelected) {
+                                        selectedChannelIds - channel.id
+                                    } else {
+                                        selectedChannelIds + channel.id
+                                    }
                                 } else {
-                                    uiState.visibleChannels
-                                        .filter { it.groupTitle == channel.groupTitle }
-                                        .ifEmpty { filteredChannels }
+                                    val categoryChannels = if (uiState.tabMode == ChannelTabMode.FOLDERS && uiState.openedCategory != null) {
+                                        filteredChannels
+                                    } else {
+                                        uiState.visibleChannels
+                                            .filter { it.groupTitle == channel.groupTitle }
+                                            .ifEmpty { filteredChannels }
+                                    }
+                                    onPlayChannel(channel, categoryChannels)
                                 }
-                                onPlayChannel(channel, categoryChannels)
                             },
                             onOpenEpg = { viewModel.openEpgSheet(channel) },
                             onToggleFavorite = { viewModel.toggleFavorite(channel) },
                             onOpenExternal = {
-                                if (settings.externalPlayerPackage != IpTvSettings.EXTERNAL_PLAYER_ASK) {
-                                    ExternalPlayerHelper.openInExternalPlayer(
-                                        context,
-                                        channel.streamUrl,
-                                        channel.name,
-                                        settings.externalPlayerPackage
-                                    )
-                                } else {
-                                    externalPlayerTarget = channel
+                                coroutineScope.launch {
+                                    val finalUrl = viewModel.resolvePlayableUrl(channel.streamUrl)
+                                    if (settings.externalPlayerPackage != IpTvSettings.EXTERNAL_PLAYER_ASK) {
+                                        ExternalPlayerHelper.openInExternalPlayer(
+                                            context,
+                                            finalUrl,
+                                            channel.name,
+                                            settings.externalPlayerPackage
+                                        )
+                                    } else {
+                                        externalPlayerTarget = channel.name to finalUrl
+                                    }
                                 }
                             },
                             onShareLink = {
-                                ExternalPlayerHelper.shareStreamLink(context, channel.name, channel.streamUrl)
+                                coroutineScope.launch {
+                                    val finalUrl = viewModel.resolvePlayableUrl(channel.streamUrl)
+                                    ExternalPlayerHelper.shareStreamLink(context, channel.name, finalUrl)
+                                }
                             },
                             onHide = { viewModel.hideChannel(channel) },
                             onDelete = { viewModel.deleteChannelPermanently(channel) }
@@ -459,7 +652,8 @@ fun ChannelBrowserScreen(
         AddPlaylistDialog(
             onDismiss = { showAddDialog = false },
             onAddUrl = { name, url, epg -> viewModel.importPlaylistFromUrl(name, url, epg) },
-            onPickLocalM3u = { uri, fileName -> viewModel.importPickedM3uUri(uri, fileName) }
+            onPickLocalM3u = { uri, fileName -> viewModel.importPickedM3uUri(uri, fileName) },
+            onAddStalker = { name, portalUrl, mac, epg -> viewModel.importStalkerPortal(name, portalUrl, mac, epg) }
         )
     }
 
@@ -471,12 +665,14 @@ fun ChannelBrowserScreen(
         )
     }
 
-    externalPlayerTarget?.let { target ->
+    externalPlayerTarget?.let { (title, url) ->
         ExternalPlayerPickerDialog(
-            streamUrl = target.streamUrl,
-            streamTitle = target.name,
+            streamUrl = url,
+            streamTitle = title,
+            savedCustomPackages = settings.customExternalPlayerPackages.toList().sorted(),
             onDismiss = { externalPlayerTarget = null },
-            onSaveDefaultPackage = { pkg -> viewModel.setExternalPlayerPackage(pkg) }
+            onSaveDefaultPackage = { pkg -> viewModel.setExternalPlayerPackage(pkg) },
+            onAddCustomPackage = { pkg -> viewModel.addCustomExternalPlayerPackage(pkg) }
         )
     }
 }
@@ -485,6 +681,8 @@ fun ChannelBrowserScreen(
 @Composable
 private fun CategoryFolderRow(
     category: CategorySummary,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
     onHideCategory: () -> Unit,
     onDeleteCategory: () -> Unit
@@ -494,8 +692,8 @@ private fun CategoryFolderRow(
 
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = palette.surfaceCard,
-        border = BorderStroke(1.dp, palette.surfaceBorder),
+        color = if (isSelected) palette.container else palette.surfaceCard,
+        border = BorderStroke(1.dp, if (isSelected) palette.primary else palette.surfaceBorder),
         modifier = Modifier
             .fillMaxWidth()
             .tvFocusBorder()
@@ -511,6 +709,17 @@ private fun CategoryFolderRow(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (selectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onClick() },
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = palette.primary,
+                        uncheckedColor = palette.textSecondary,
+                        checkmarkColor = PureBlack
+                    )
+                )
+            }
             Icon(
                 imageVector = AppIcons.folder,
                 contentDescription = null,
@@ -552,7 +761,7 @@ private fun CategoryFolderRow(
                     containerColor = palette.surfaceElevated
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Kategoriyi Gizle", color = palette.textPrimary) },
+                        text = { Text("Kategoriyi Engelle / Gizle", color = palette.textPrimary) },
                         leadingIcon = { Icon(AppIcons.visibilityOff, null, tint = palette.primary) },
                         onClick = {
                             menuExpanded = false
@@ -578,6 +787,8 @@ private fun CategoryFolderRow(
 private fun ChannelListRow(
     channel: ChannelEntity,
     epgStatus: ChannelEpgStatus?,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
     onOpenEpg: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -592,8 +803,8 @@ private fun ChannelListRow(
 
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = palette.surfaceCard,
-        border = BorderStroke(1.dp, palette.surfaceBorder),
+        color = if (isSelected) palette.container else palette.surfaceCard,
+        border = BorderStroke(1.dp, if (isSelected) palette.primary else palette.surfaceBorder),
         modifier = Modifier
             .fillMaxWidth()
             .tvFocusBorder()
@@ -608,6 +819,17 @@ private fun ChannelListRow(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onClick() },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = palette.primary,
+                            uncheckedColor = palette.textSecondary,
+                            checkmarkColor = PureBlack
+                        )
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(44.dp)

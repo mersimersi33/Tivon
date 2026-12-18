@@ -76,6 +76,7 @@ fun FileManagerScreen(
     viewModel: FileManagerViewModel,
     onOpenPlaylistFile: (name: String, uriOrPath: String) -> Unit,
     onPlayLocalMedia: (title: String, uriOrPath: String) -> Unit,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -100,9 +101,11 @@ fun FileManagerScreen(
         }
     }
 
-    if (uiState.activeUnit != null) {
-        BackHandler {
+    BackHandler {
+        if (uiState.activeUnit != null) {
             viewModel.navigateBack()
+        } else {
+            onBack()
         }
     }
 
@@ -128,25 +131,18 @@ fun FileManagerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (uiState.activeUnit != null) {
-                        IconButton(
-                            onClick = { viewModel.navigateBack() },
-                            modifier = Modifier.testTag("fm_back_button")
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.arrowBack,
-                                contentDescription = "Geri",
-                                tint = palette.primary
-                            )
-                        }
-                    } else {
+                    IconButton(
+                        onClick = {
+                            if (uiState.activeUnit != null) viewModel.navigateBack()
+                            else onBack()
+                        },
+                        modifier = Modifier.testTag("fm_back_button")
+                    ) {
                         Icon(
-                            imageVector = AppIcons.sdStorage,
-                            contentDescription = null,
-                            tint = palette.primary,
-                            modifier = Modifier.size(24.dp)
+                            imageVector = AppIcons.arrowBack,
+                            contentDescription = "Geri",
+                            tint = palette.primary
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
                     }
 
                     Column(modifier = Modifier.weight(1f)) {

@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +109,7 @@ import com.example.player.BackgroundAudioService
 import com.example.player.ExternalPlayerHelper
 import com.example.player.IpTvPlayerEngine
 import com.example.recording.ScreenRecordService
+import com.example.stalker.StalkerPortalClient
 import com.example.ui.components.ExternalPlayerPickerDialog
 import com.example.ui.components.tvFocusBorder
 import com.example.ui.theme.AppIcons
@@ -116,7 +118,36 @@ import com.example.ui.theme.LiveRed
 import com.example.ui.theme.PureBlack
 import com.example.ui.theme.TivonTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+enum class VideoAspectMode(
+    val label: String,
+    val resizeMode: Int,
+    val fixedRatio: Float?
+) {
+    FIT("Sığdır (Orijinal)", AspectRatioFrameLayout.RESIZE_MODE_FIT, null),
+    FILL("Tam Ekran (Uzat)", AspectRatioFrameLayout.RESIZE_MODE_FILL, null),
+    ZOOM("Yakınlaştır (Kırp)", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, null),
+    RATIO_16_9("16:9 Geniş Ekran", AspectRatioFrameLayout.RESIZE_MODE_FILL, 16f / 9f),
+    RATIO_4_3("4:3 Klasik", AspectRatioFrameLayout.RESIZE_MODE_FILL, 4f / 3f),
+    RATIO_21_9("21:9 Sinema", AspectRatioFrameLayout.RESIZE_MODE_FILL, 21f / 9f);
+
+    fun next(): VideoAspectMode {
+        val all = entries
+        return all[(ordinal + 1) % all.size]
+    }
+
+    @Composable
+    fun iconVector() = when (this) {
+        FIT -> AppIcons.fitScreen
+        FILL -> AppIcons.fullscreen
+        ZOOM -> AppIcons.zoomOutMap
+        RATIO_16_9 -> AppIcons.crop169
+        RATIO_4_3 -> AppIcons.crop32
+        RATIO_21_9 -> AppIcons.cropLandscape
+    }
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -131,6 +162,9 @@ fun PlayerScreen(
     onCycleDecoderMode: () -> Unit,
     onOpenEpgForChannel: (ChannelEntity) -> Unit,
     onSaveDefaultExternalPlayer: (String) -> Unit,
+    onAddCustomExternalPlayer: (String) -> Unit = {},
+    onResolveStreamUrl: suspend (ChannelEntity) -> String = { it.streamUrl },
+    onStreamStarted: (title: String, url: String, channel: ChannelEntity?) -> Unit = { _, _, _ -> },
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -156,10 +190,22 @@ fun PlayerScreen(
     val activeTitle = activeChannel?.name ?: initialTitle
     val activeUrl = activeChannel?.streamUrl ?: initialUrl
     val activeEpg = activeChannel?.let { epgMap[it.id] }
+    val coroutineScope = rememberCoroutineScope()
+    var resolvedStreamUrl by remember(activeUrl) {
+        mutableStateOf(
+            if (StalkerPortalClient.isStalkerStreamRef(activeUrl)) {
+                StalkerPortalClient.extractFallbackUrl(activeUrl)
+            } else {
+                activeUrl
+            }
+        )
+    }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var lastInteractionTick by remember { mutableIntStateOf(0) }
-    var resizeModeZoom by remember { mutableStateOf(false) }
+    var aspectMode by remember { mutableStateOf(VideoAspectMode.FIT) }
+    var showAspectBadge by remember { mutableStateOf(false) }
+    var aspectChangeTick by remember { mutableIntStateOf(0) }
     var showExternalDialog by remember { mutableStateOf(false) }
 
     // Brightness & Volume (%0-200) states with subtle far-left / far-right edge indicators (NO center popups)
@@ -231,10 +277,11 @@ fun PlayerScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            val streamForAudio = resolvedStreamUrl.ifBlank { StalkerPortalClient.extractFallbackUrl(activeUrl) }
             BackgroundAudioService.startBackgroundAudio(
                 context = context,
                 title = activeTitle,
-                streamUrl = activeUrl,
+                streamUrl = streamForAudio,
                 userAgent = activeChannel?.userAgent ?: settings.customUserAgent,
                 referer = activeChannel?.referer ?: settings.customReferer
             )
@@ -256,10 +303,11 @@ fun PlayerScreen(
         ) {
             bgAudioNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
+            val streamForAudio = resolvedStreamUrl.ifBlank { StalkerPortalClient.extractFallbackUrl(activeUrl) }
             BackgroundAudioService.startBackgroundAudio(
                 context = context,
                 title = activeTitle,
-                streamUrl = activeUrl,
+                streamUrl = streamForAudio,
                 userAgent = activeChannel?.userAgent ?: settings.customUserAgent,
                 referer = activeChannel?.referer ?: settings.customReferer
             )
@@ -340,8 +388,15 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(activeUrl) {
+        onStreamStarted(activeTitle, activeUrl, activeChannel)
+        val playTarget = if (activeChannel != null && StalkerPortalClient.isStalkerStreamRef(activeUrl)) {
+            onResolveStreamUrl(activeChannel)
+        } else {
+            activeUrl
+        }
+        resolvedStreamUrl = playTarget
         engine.playStream(
-            url = activeUrl,
+            url = playTarget,
             userAgent = activeChannel?.userAgent,
             referer = activeChannel?.referer
         )
@@ -394,6 +449,14 @@ fun PlayerScreen(
         if (channelSwitchBanner != null) {
             delay(1600L)
             channelSwitchBanner = null
+        }
+    }
+
+    LaunchedEffect(aspectChangeTick) {
+        if (aspectChangeTick > 0) {
+            showAspectBadge = true
+            delay(1100L)
+            showAspectBadge = false
         }
     }
 
@@ -532,13 +595,25 @@ fun PlayerScreen(
                 if (view.player !== engine.player) {
                     view.player = engine.player
                 }
-                val targetResize = if (resizeModeZoom) {
-                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                } else {
-                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                if (view.resizeMode != aspectMode.resizeMode) {
+                    view.resizeMode = aspectMode.resizeMode
                 }
-                if (view.resizeMode != targetResize) {
-                    view.resizeMode = targetResize
+                val contentFrame = view.findViewById<AspectRatioFrameLayout>(
+                    androidx.media3.ui.R.id.exo_content_frame
+                )
+                if (contentFrame != null) {
+                    val fixed = aspectMode.fixedRatio
+                    if (fixed != null) {
+                        contentFrame.setAspectRatio(fixed)
+                    } else {
+                        val vs = engine.player?.videoSize
+                        if (vs != null && vs.width > 0 && vs.height > 0) {
+                            val natural = (vs.width.toFloat() * vs.pixelWidthHeightRatio) / vs.height.toFloat()
+                            if (natural > 0f) {
+                                contentFrame.setAspectRatio(natural)
+                            }
+                        }
+                    }
                 }
                 if (playerUiState.layoutTick > 0) {
                     view.requestLayout()
@@ -753,27 +828,73 @@ fun PlayerScreen(
                             color = palette.textPrimary
                         )
                         Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { engine.retryCurrentStream() },
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = PureBlack),
-                                modifier = Modifier.tvFocusBorder()
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = palette.primary,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tvFocusBorder(CircleShape)
+                                    .clickable { engine.retryCurrentStream() }
+                                    .testTag("player_error_retry_button")
                             ) {
-                                Icon(AppIcons.refresh, null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Tekrar Dene")
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.refresh,
+                                        contentDescription = "Tekrar Dene",
+                                        tint = PureBlack,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
                             }
-                            Button(
-                                onClick = { showExternalDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.container, contentColor = palette.primary),
-                                modifier = Modifier.tvFocusBorder()
+                            Surface(
+                                shape = CircleShape,
+                                color = palette.container,
+                                border = BorderStroke(1.dp, palette.primary),
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .tvFocusBorder(CircleShape)
+                                    .clickable { showExternalDialog = true }
+                                    .testTag("player_error_external_button")
                             ) {
-                                Icon(AppIcons.openInNew, null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Harici Oynatıcı")
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = AppIcons.openInNew,
+                                        contentDescription = "Harici Oynatıcı",
+                                        tint = palette.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Brief icon-only aspect ratio indicator when user cycles screen size
+        AnimatedVisibility(
+            visible = showAspectBadge && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 64.dp)
+                .testTag("player_aspect_banner")
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = PureBlack.copy(alpha = 0.8f),
+                border = BorderStroke(1.dp, palette.primary)
+            ) {
+                Box(modifier = Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = aspectMode.iconVector(),
+                        contentDescription = aspectMode.label,
+                        tint = palette.primary,
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
             }
         }
@@ -950,12 +1071,19 @@ fun PlayerScreen(
                             onClick = {
                                 registerInteraction()
                                 if (settings.externalPlayerPackage != IpTvSettings.EXTERNAL_PLAYER_ASK) {
-                                    ExternalPlayerHelper.openInExternalPlayer(
-                                        context,
-                                        activeUrl,
-                                        activeTitle,
-                                        settings.externalPlayerPackage
-                                    )
+                                    coroutineScope.launch {
+                                        val finalUrl = if (activeChannel != null && StalkerPortalClient.isStalkerStreamRef(activeUrl)) {
+                                            onResolveStreamUrl(activeChannel)
+                                        } else {
+                                            resolvedStreamUrl.ifBlank { activeUrl }
+                                        }
+                                        ExternalPlayerHelper.openInExternalPlayer(
+                                            context,
+                                            finalUrl,
+                                            activeTitle,
+                                            settings.externalPlayerPackage
+                                        )
+                                    }
                                 } else {
                                     showExternalDialog = true
                                 }
@@ -975,7 +1103,14 @@ fun PlayerScreen(
                         IconButton(
                             onClick = {
                                 registerInteraction()
-                                ExternalPlayerHelper.shareStreamLink(context, activeTitle, activeUrl)
+                                coroutineScope.launch {
+                                    val finalUrl = if (activeChannel != null && StalkerPortalClient.isStalkerStreamRef(activeUrl)) {
+                                        onResolveStreamUrl(activeChannel)
+                                    } else {
+                                        resolvedStreamUrl.ifBlank { activeUrl }
+                                    }
+                                    ExternalPlayerHelper.shareStreamLink(context, activeTitle, finalUrl)
+                                }
                             },
                             modifier = Modifier
                                 .tvFocusBorder(CircleShape)
@@ -1168,19 +1303,23 @@ fun PlayerScreen(
                             }
                         }
 
+                        // Strictly icon-only aspect ratio button (no text label)
                         IconButton(
                             onClick = {
                                 registerInteraction()
-                                resizeModeZoom = !resizeModeZoom
+                                aspectMode = aspectMode.next()
+                                aspectChangeTick++
                             },
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
                                 .tvFocusBorder(CircleShape)
+                                .background(palette.container.copy(alpha = 0.72f), CircleShape)
+                                .border(1.dp, palette.primary.copy(alpha = 0.65f), CircleShape)
                                 .testTag("player_aspect_button")
                         ) {
                             Icon(
-                                imageVector = AppIcons.aspectRatio,
-                                contentDescription = "Ekran Oranı",
+                                imageVector = aspectMode.iconVector(),
+                                contentDescription = aspectMode.label,
                                 tint = palette.primary
                             )
                         }
@@ -1289,10 +1428,12 @@ fun PlayerScreen(
 
     if (showExternalDialog) {
         ExternalPlayerPickerDialog(
-            streamUrl = activeUrl,
+            streamUrl = resolvedStreamUrl.ifBlank { StalkerPortalClient.extractFallbackUrl(activeUrl) },
             streamTitle = activeTitle,
+            savedCustomPackages = settings.customExternalPlayerPackages.toList().sorted(),
             onDismiss = { showExternalDialog = false },
-            onSaveDefaultPackage = onSaveDefaultExternalPlayer
+            onSaveDefaultPackage = onSaveDefaultExternalPlayer,
+            onAddCustomPackage = onAddCustomExternalPlayer
         )
     }
 }

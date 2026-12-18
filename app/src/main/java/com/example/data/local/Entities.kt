@@ -114,3 +114,42 @@ data class ChannelEpgStatus(
         return ((nowMs - current.startTimeMs).toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     }
 }
+
+@Entity(
+    tableName = "watch_history",
+    indices = [
+        Index("streamUrl"),
+        Index("watchedAtMs")
+    ]
+)
+data class WatchHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val playlistId: Long = 0L,
+    val channelId: Long = 0L,
+    val title: String,
+    val streamUrl: String,
+    val groupTitle: String = "",
+    val tvgLogo: String = "",
+    val userAgent: String? = null,
+    val referer: String? = null,
+    val isSingleMedia: Boolean = false,
+    val watchedAtMs: Long = System.currentTimeMillis()
+)
+
+data class SqlTableStats(
+    val playlistCount: Int = 0,
+    val channelCount: Int = 0,
+    val hiddenCount: Int = 0,
+    val favoriteCount: Int = 0,
+    val epgProgramCount: Int = 0,
+    val watchHistoryCount: Int = 0,
+    val databaseSizeBytes: Long = 0L,
+    val databasePath: String = ""
+)
+
+data class SqlQueryResult(
+    val columns: List<String> = emptyList(),
+    val rows: List<List<String>> = emptyList(),
+    val truncated: Boolean = false,
+    val error: String? = null
+)

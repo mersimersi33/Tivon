@@ -3,8 +3,11 @@ package com.example
 import com.example.parser.M3uParser
 import com.example.parser.XmltvEpgParser
 import com.example.player.IpTvPlayerEngine
+import com.example.stalker.StalkerPortalClient
+import com.example.stalker.StalkerPortalConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -85,5 +88,73 @@ class M3uAndXmltvParserTest {
         assertEquals(1, parsed.programs.size)
         assertEquals("Ana Haber", parsed.programs[0].title)
         assertTrue(parsed.programs[0].stopTimeMs > parsed.programs[0].startTimeMs)
+    }
+
+    @Test
+    fun stalkerClient_normalizesMacAndRoundTripsPortalConfig() {
+        assertEquals("00:1A:79:AB:CD:EF", StalkerPortalClient.normalizeMacAddress("001a79abcdef"))
+        assertEquals("00:1A:79:12:34:56", StalkerPortalClient.normalizeMacAddress("00-1a-79-12-34-56"))
+        assertTrue(StalkerPortalClient.isValidMacAddress("00:1a:79:12:34:56"))
+        assertFalse(StalkerPortalClient.isValidMacAddress("invalid-mac"))
+
+        val config = StalkerPortalConfig(
+            portalUrl = "http://portal.example.com:8080/c/",
+            macAddress = "00:1A:79:12:34:56",
+            timezone = "Europe/Istanbul"
+        )
+        val encoded = StalkerPortalClient.buildSourceUri(config)
+        val decoded = StalkerPortalClient.parseSourceUri(encoded)
+        assertNotNull(decoded)
+        assertEquals(config.portalUrl, decoded!!.portalUrl)
+        assertEquals(config.macAddress, decoded.macAddress)
+
+        val candidates = StalkerPortalClient.candidateEndpoints("portal.example.com:8080/c/")
+        assertTrue(candidates.contains("http://portal.example.com:8080/portal.php"))
+        assertTrue(candidates.contains("http://portal.example.com:8080/stalker_portal/server/load.php"))
+
+        assertEquals(
+            "http://stream.example.com/live/101.ts",
+            StalkerPortalClient.cleanStreamCmd("ffrt http://stream.example.com/live/101.ts")
+        )
+        val ref = StalkerPortalClient.buildChannelStreamRef(
+            portalEndpoint = "http://portal.example.com/portal.php",
+            macAddress = "00:1A:79:12:34:56",
+            rawCmd = "ffmpeg http://live.example.com/ch1",
+            fallbackDirectUrl = "http://live.example.com/ch1"
+        )
+        assertTrue(StalkerPortalClient.isStalkerStreamRef(ref))
+        assertEquals("http://live.example.com/ch1", StalkerPortalClient.extractFallbackUrl(ref))
+    }
+
+    @Test
+    fun sqlSanitizer_allowsSingleReadOnlyQueriesAndBlocksMutations() {
+        assertEquals(
+            "SELECT * FROM channels LIMIT 20",
+            com.example.data.local.IpTvDatabase.sanitizeReadOnlyQuery("  SELECT * FROM channels LIMIT 20;  ")
+        )
+        assertEquals(
+            "PRAGMA table_info(channels)",
+            com.example.data.local.IpTvDatabase.sanitizeReadOnlyQuery("PRAGMA table_info(channels)")
+        )
+        assertEquals(
+            "EXPLAIN SELECT id FROM playlists",
+            com.example.data.local.IpTvDatabase.sanitizeReadOnlyQuery("EXPLAIN SELECT id FROM playlists")
+        )
+        assertEquals(null, com.example.data.local.IpTvDatabase.sanitizeReadOnlyQuery(""))
+        assertEquals(null, com.example.data.local.IpTvDatabase.sanitizeReadOnlyQuery("DELETE FROM channels"))
+        assertEquals(null, com.example.data.local.IpTvDatabase.sanitizeReadOnlyQuery("DROP TABLE watch_history"))
+        assertEquals(null, com.example.data.local.IpTvDatabase.sanitizeReadOnlyQuery("SELECT 1; DROP TABLE channels"))
+        assertEquals(null, com.example.data.local.IpTvDatabase.sanitizeReadOnlyQuery("UPDATE channels SET isHidden = 1"))
+    }
+
+    @Test
+    fun externalPlayerPackageValidation_acceptsValidAndroidPackageNames() {
+        assertTrue(com.example.player.ExternalPlayerHelper.isValidPackageName("org.videolan.vlc"))
+        assertTrue(com.example.player.ExternalPlayerHelper.isValidPackageName("com.mxtech.videoplayer.ad"))
+        assertTrue(com.example.player.ExternalPlayerHelper.isValidPackageName("com.brouken.player"))
+        assertFalse(com.example.player.ExternalPlayerHelper.isValidPackageName(""))
+        assertFalse(com.example.player.ExternalPlayerHelper.isValidPackageName("vlc"))
+        assertFalse(com.example.player.ExternalPlayerHelper.isValidPackageName("org.videolan..vlc"))
+        assertFalse(com.example.player.ExternalPlayerHelper.isValidPackageName("123.invalid.pkg"))
     }
 }

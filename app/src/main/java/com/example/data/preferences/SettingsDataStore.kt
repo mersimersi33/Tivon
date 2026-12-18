@@ -179,7 +179,12 @@ data class IpTvSettings(
     val safTreeUris: Set<String> = emptySet(),
     val themeColor: ThemeAccentColor = ThemeAccentColor.DARK_AMBER,
     val rotationButtonPosition: RotationButtonPosition = RotationButtonPosition.TOP_BAR,
-    val iconStyle: AppIconStyle = AppIconStyle.FILLED
+    val iconStyle: AppIconStyle = AppIconStyle.FILLED,
+    val blockedCategories: Set<String> = emptySet(),
+    val fullScreenMode: Boolean = false,
+    val rememberLastWatched: Boolean = true,
+    val autoResumeLastWatched: Boolean = false,
+    val customExternalPlayerPackages: Set<String> = emptySet()
 ) {
     companion object {
         const val DEFAULT_USER_AGENT =
@@ -215,6 +220,11 @@ class SettingsDataStore(private val context: Context) {
         val THEME_COLOR = stringPreferencesKey("theme_color")
         val ROTATION_BUTTON_POSITION = stringPreferencesKey("rotation_button_position")
         val ICON_STYLE = stringPreferencesKey("icon_style")
+        val BLOCKED_CATEGORIES = stringSetPreferencesKey("blocked_categories")
+        val FULL_SCREEN_MODE = booleanPreferencesKey("full_screen_mode")
+        val REMEMBER_LAST_WATCHED = booleanPreferencesKey("remember_last_watched")
+        val AUTO_RESUME_LAST_WATCHED = booleanPreferencesKey("auto_resume_last_watched")
+        val CUSTOM_EXTERNAL_PLAYER_PKGS = stringSetPreferencesKey("custom_external_player_pkgs")
     }
 
     val settingsFlow: Flow<IpTvSettings> = context.settingsDataStore.data.map { prefs ->
@@ -252,7 +262,12 @@ class SettingsDataStore(private val context: Context) {
             safTreeUris = prefs[Keys.SAF_TREE_URIS] ?: emptySet(),
             themeColor = themeColor,
             rotationButtonPosition = rotPos,
-            iconStyle = iconStyle
+            iconStyle = iconStyle,
+            blockedCategories = prefs[Keys.BLOCKED_CATEGORIES] ?: emptySet(),
+            fullScreenMode = prefs[Keys.FULL_SCREEN_MODE] ?: false,
+            rememberLastWatched = prefs[Keys.REMEMBER_LAST_WATCHED] ?: true,
+            autoResumeLastWatched = prefs[Keys.AUTO_RESUME_LAST_WATCHED] ?: false,
+            customExternalPlayerPackages = prefs[Keys.CUSTOM_EXTERNAL_PLAYER_PKGS] ?: emptySet()
         )
     }
 
@@ -354,5 +369,60 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun setIconStyle(style: AppIconStyle) {
         context.settingsDataStore.edit { it[Keys.ICON_STYLE] = style.name }
+    }
+
+    suspend fun blockCategories(categories: Collection<String>) {
+        val cleaned = categories.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return
+        context.settingsDataStore.edit { prefs ->
+            val current = (prefs[Keys.BLOCKED_CATEGORIES] ?: emptySet()).toMutableSet()
+            current.addAll(cleaned)
+            prefs[Keys.BLOCKED_CATEGORIES] = current
+        }
+    }
+
+    suspend fun unblockCategory(category: String) {
+        val target = category.trim()
+        context.settingsDataStore.edit { prefs ->
+            val current = (prefs[Keys.BLOCKED_CATEGORIES] ?: emptySet())
+                .filterNot { it.equals(target, ignoreCase = true) }
+                .toSet()
+            prefs[Keys.BLOCKED_CATEGORIES] = current
+        }
+    }
+
+    suspend fun unblockAllCategories() {
+        context.settingsDataStore.edit { it[Keys.BLOCKED_CATEGORIES] = emptySet() }
+    }
+
+    suspend fun setFullScreenMode(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.FULL_SCREEN_MODE] = enabled }
+    }
+
+    suspend fun setRememberLastWatched(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.REMEMBER_LAST_WATCHED] = enabled }
+    }
+
+    suspend fun setAutoResumeLastWatched(enabled: Boolean) {
+        context.settingsDataStore.edit { it[Keys.AUTO_RESUME_LAST_WATCHED] = enabled }
+    }
+
+    suspend fun addCustomExternalPlayerPackage(pkg: String) {
+        val cleaned = pkg.trim()
+        if (cleaned.isEmpty()) return
+        context.settingsDataStore.edit { prefs ->
+            val current = (prefs[Keys.CUSTOM_EXTERNAL_PLAYER_PKGS] ?: emptySet()).toMutableSet()
+            current.add(cleaned)
+            prefs[Keys.CUSTOM_EXTERNAL_PLAYER_PKGS] = current
+        }
+    }
+
+    suspend fun removeCustomExternalPlayerPackage(pkg: String) {
+        val target = pkg.trim()
+        context.settingsDataStore.edit { prefs ->
+            val current = (prefs[Keys.CUSTOM_EXTERNAL_PLAYER_PKGS] ?: emptySet()).toMutableSet()
+            current.remove(target)
+            prefs[Keys.CUSTOM_EXTERNAL_PLAYER_PKGS] = current
+        }
     }
 }

@@ -22,6 +22,6 @@ class IpTvApplication : Application() {
         CrashLogger.init(this)
         database = IpTvDatabase.getInstance(this)
         settingsDataStore = SettingsDataStore(this)
-        repository = IpTvRepository(this, database.ipTvDao())
+        repository = IpTvRepository(this, database.ipTvDao(), database)
     }
 }

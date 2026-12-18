@@ -8,41 +8,49 @@
     <!-- Soft gold ambient halo behind open-top power ring (inside 66dp safe zone) -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M74.86,33.86 A29,29 0 1 1 33.14,33.86"
+        android:pathData="M76.60,35.04 A29.5,29.5 0 1 1 31.40,35.04"
         android:strokeAlpha="0.22"
         android:strokeColor="#FFD54F"
         android:strokeLineCap="round"
-        android:strokeWidth="10.5" />
+        android:strokeWidth="9.0" />
 
     <!-- Open-top Power Ring in rich dark amber / gold -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M74.86,33.86 A29,29 0 1 1 33.14,33.86"
+        android:pathData="M76.60,35.04 A29.5,29.5 0 1 1 31.40,35.04"
         android:strokeColor="#E5A900"
         android:strokeLineCap="round"
-        android:strokeWidth="5.4" />
+        android:strokeWidth="4.8" />
 
-    <!-- Bold Gold T integrated into the upper gap of the Power Ring -->
+    <!-- Soft halo behind V -->
     <path
-        android:fillColor="#E5A900"
-        android:pathData="M35.5,26 H72.5 A3.3,3.3 0 0 1 72.5,32.6 H58.2 V72.5 A3.8,3.8 0 0 1 49.8,72.5 V32.6 H35.5 A3.3,3.3 0 0 1 35.5,26 Z" />
+        android:fillColor="#00000000"
+        android:pathData="M36.0,41.5 L54.0,72.0 L72.0,41.5"
+        android:strokeAlpha="0.18"
+        android:strokeColor="#FFD54F"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="8.2" />
 
-    <!-- Subtle glowing aura for center Play triangle -->
+    <!-- Bold Amber V perfectly centered at x=54 -->
     <path
-        android:fillAlpha="0.30"
-        android:fillColor="#FFE066"
-        android:pathData="M45.5,41 L69,54 L45.5,67 Z" />
+        android:fillColor="#00000000"
+        android:pathData="M36.0,41.5 L54.0,72.0 L72.0,41.5"
+        android:strokeColor="#E5A900"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.0" />
 
-    <!-- Crisp black cutout outline separating center Play triangle from T stem -->
+    <!-- Crisp black cutout outline separating T stem from inner V arms -->
     <path
-        android:fillColor="#FFE066"
-        android:pathData="M47,43.2 L66.5,54 L47,64.8 Z"
+        android:fillColor="#00000000"
+        android:pathData="M38.2,25.5 H69.8 A2.8,2.8 0 0 1 69.8,31.1 H56.9 V57.5 L54.0,62.42 L51.1,57.5 V31.1 H38.2 A2.8,2.8 0 0 1 38.2,25.5 Z"
         android:strokeColor="#000000"
         android:strokeLineJoin="round"
         android:strokeWidth="2.4" />
 
-    <!-- Bright glowing gold Play triangle core -->
+    <!-- Bold Gold T whose long stem sits strictly down the exact center between the V arms -->
     <path
         android:fillColor="#FFD54F"
-        android:pathData="M47.6,44.4 L65,54 L47.6,63.6 Z" />
+        android:pathData="M38.2,25.5 H69.8 A2.8,2.8 0 0 1 69.8,31.1 H56.9 V57.5 L54.0,62.42 L51.1,57.5 V31.1 H38.2 A2.8,2.8 0 0 1 38.2,25.5 Z" />
 </vector>

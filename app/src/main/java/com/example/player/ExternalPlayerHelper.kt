@@ -17,28 +17,62 @@ object ExternalPlayerHelper {
 
     fun queryInstalledVideoPlayers(context: Context): List<ExternalPlayerApp> {
         val pm = context.packageManager
-        val probeIntent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse("https://example.com/stream.mp4"), "video/*")
-        }
-        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(probeIntent, PackageManager.ResolveInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(probeIntent, 0)
-        }
-
-        return resolveInfos
-            .asSequence()
-            .filter { it.activityInfo.packageName != context.packageName }
-            .distinctBy { it.activityInfo.packageName }
-            .map { info ->
-                ExternalPlayerApp(
-                    packageName = info.activityInfo.packageName,
-                    appName = info.loadLabel(pm).toString()
-                )
+        val probes = listOf(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse("https://example.com/stream.mp4"), "video/*")
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse("http://example.com/live.m3u8"), "application/vnd.apple.mpegurl")
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(Uri.parse("http://example.com/stream.ts"), "video/mp2t")
             }
-            .sortedBy { it.appName.lowercase() }
-            .toList()
+        )
+        val merged = LinkedHashMap<String, ExternalPlayerApp>()
+        for (probe in probes) {
+            val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(probe, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(probe, 0)
+            }
+            for (info in resolveInfos) {
+                val pkg = info.activityInfo.packageName
+                if (pkg != context.packageName && !merged.containsKey(pkg)) {
+                    merged[pkg] = ExternalPlayerApp(
+                        packageName = pkg,
+                        appName = info.loadLabel(pm).toString()
+                    )
+                }
+            }
+        }
+        return merged.values.sortedBy { it.appName.lowercase() }
+    }
+
+    fun isValidPackageName(pkg: String): Boolean {
+        val trimmed = pkg.trim()
+        return Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$").matches(trimmed)
+    }
+
+    fun tryLaunchPackage(
+        context: Context,
+        streamUrlOrPath: String,
+        title: String,
+        packageName: String
+    ): Boolean {
+        val cleanPkg = packageName.trim()
+        if (cleanPkg.isEmpty()) return false
+        val uri = resolvePlayableUri(context, streamUrlOrPath)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "video/*")
+            putExtra("title", title)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            setPackage(cleanPkg)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 
     fun openInExternalPlayer(

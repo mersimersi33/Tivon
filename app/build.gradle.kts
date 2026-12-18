@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.iptvplayer.kzmwqt"
     minSdk = 24
     targetSdk = 37
-    versionCode = 5
-    versionName = "5.0"
+    versionCode = 10
+    versionName = "10.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

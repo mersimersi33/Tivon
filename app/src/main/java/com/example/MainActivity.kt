@@ -55,6 +55,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.util.Consumer
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
@@ -147,12 +150,17 @@ private fun IpTvRootApp(
 
     val uiState by ipTvViewModel.uiState.collectAsStateWithLifecycle()
     val settings by ipTvViewModel.settings.collectAsStateWithLifecycle()
+    val latestWatchHistory by ipTvViewModel.latestWatchHistory.collectAsStateWithLifecycle()
+    val recentWatchHistory by ipTvViewModel.recentWatchHistory.collectAsStateWithLifecycle()
+    val sqlStats by ipTvViewModel.sqlStats.collectAsStateWithLifecycle()
+    val sqlQueryResult by ipTvViewModel.sqlQueryResult.collectAsStateWithLifecycle()
     val epgChannel by ipTvViewModel.epgSheetChannel.collectAsStateWithLifecycle()
     val epgPrograms by ipTvViewModel.epgSheetPrograms.collectAsStateWithLifecycle()
     val palette = TivonTheme.colors
 
     val snackbarHostState = remember { SnackbarHostState() }
     var activePlayerPlaylist by remember { mutableStateOf<List<ChannelEntity>>(emptyList()) }
+    var didAutoResume by rememberSaveable { mutableStateOf(false) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = remember(context) { context as ComponentActivity }
@@ -165,6 +173,24 @@ private fun IpTvRootApp(
         } else if (showSplash) {
             delay(1700L)
             showSplash = false
+        }
+    }
+
+    LaunchedEffect(showSplash, settings.rememberLastWatched, settings.autoResumeLastWatched, latestWatchHistory, pendingExternalUri) {
+        if (!showSplash && !didAutoResume && pendingExternalUri == null &&
+            settings.rememberLastWatched && settings.autoResumeLastWatched
+        ) {
+            val last = latestWatchHistory ?: return@LaunchedEffect
+            didAutoResume = true
+            activePlayerPlaylist = emptyList()
+            navController.navigate(
+                PlayerRoute(
+                    title = last.title,
+                    url = last.streamUrl,
+                    channelIndex = 0,
+                    isSingleMedia = last.isSingleMedia
+                )
+            )
         }
     }
 
@@ -231,7 +257,20 @@ private fun IpTvRootApp(
     val navBackStack by navController.currentBackStackEntryAsState()
     val currentRouteName = navBackStack?.destination?.route.orEmpty()
     val isPlayerRoute = currentRouteName.contains("PlayerRoute")
+    val isFilesRoute = currentRouteName.contains("FilesRoute")
     val bgAudioState by BackgroundAudioService.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(settings.fullScreenMode, isPlayerRoute, isInPipMode) {
+        val window = activity.window
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (settings.fullScreenMode || isPlayerRoute) {
+            controller.hide(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.navigationBars())
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -341,6 +380,7 @@ private fun IpTvRootApp(
                             ChannelBrowserScreen(
                                 uiState = uiState,
                                 settings = settings,
+                                latestWatchHistory = latestWatchHistory,
                                 viewModel = ipTvViewModel,
                                 onPlayChannel = { channel, activeList ->
                                     activePlayerPlaylist = activeList
@@ -351,6 +391,17 @@ private fun IpTvRootApp(
                                             url = channel.streamUrl,
                                             channelIndex = idx,
                                             isSingleMedia = false
+                                        )
+                                    )
+                                },
+                                onResumeHistory = { entry ->
+                                    activePlayerPlaylist = emptyList()
+                                    navController.navigate(
+                                        PlayerRoute(
+                                            title = entry.title,
+                                            url = entry.streamUrl,
+                                            channelIndex = 0,
+                                            isSingleMedia = entry.isSingleMedia
                                         )
                                     )
                                 }
@@ -376,15 +427,38 @@ private fun IpTvRootApp(
                                             isSingleMedia = true
                                         )
                                     )
-                                }
+                                },
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
                         composable<SettingsRoute> {
                             SettingsScreen(
                                 settings = settings,
+                                playlists = uiState.playlists,
+                                selectedPlaylist = uiState.selectedPlaylist,
+                                categories = uiState.categories,
                                 hiddenChannels = uiState.hiddenChannels,
-                                viewModel = ipTvViewModel
+                                recentWatchHistory = recentWatchHistory,
+                                sqlStats = sqlStats,
+                                sqlQueryResult = sqlQueryResult,
+                                viewModel = ipTvViewModel,
+                                onResumeHistory = { entry ->
+                                    activePlayerPlaylist = emptyList()
+                                    navController.navigate(
+                                        PlayerRoute(
+                                            title = entry.title,
+                                            url = entry.streamUrl,
+                                            channelIndex = 0,
+                                            isSingleMedia = entry.isSingleMedia
+                                        )
+                                    )
+                                },
+                                onOpenFiles = {
+                                    navController.navigate(FilesRoute) {
+                                        launchSingleTop = true
+                                    }
+                                }
                             )
                         }
 
@@ -402,6 +476,16 @@ private fun IpTvRootApp(
                                 onCycleDecoderMode = { ipTvViewModel.cycleDecoderMode() },
                                 onOpenEpgForChannel = { ch -> ipTvViewModel.openEpgSheet(ch) },
                                 onSaveDefaultExternalPlayer = { pkg -> ipTvViewModel.setExternalPlayerPackage(pkg) },
+                                onAddCustomExternalPlayer = { pkg -> ipTvViewModel.addCustomExternalPlayerPackage(pkg) },
+                                onResolveStreamUrl = { ch -> ipTvViewModel.resolvePlayableUrl(ch.streamUrl) },
+                                onStreamStarted = { title, url, channel ->
+                                    ipTvViewModel.recordWatchHistory(
+                                        title = title,
+                                        streamUrl = url,
+                                        channel = channel,
+                                        isSingleMedia = args.isSingleMedia
+                                    )
+                                },
                                 onBack = { navController.popBackStack() }
                             )
                         }
@@ -455,15 +539,7 @@ private fun IpTvBottomBar(
             modifier = Modifier.testTag("nav_channels")
         )
         NavigationBarItem(
-            selected = currentRoute.contains("FilesRoute"),
-            onClick = { onNavigate(FilesRoute) },
-            icon = { Icon(AppIcons.folderOpen, contentDescription = "Dosyalar") },
-            label = { Text("Dosyalar") },
-            colors = itemColors,
-            modifier = Modifier.testTag("nav_files")
-        )
-        NavigationBarItem(
-            selected = currentRoute.contains("SettingsRoute"),
+            selected = currentRoute.contains("SettingsRoute") || currentRoute.contains("FilesRoute"),
             onClick = { onNavigate(SettingsRoute) },
             icon = { Icon(AppIcons.settings, contentDescription = "Ayarlar") },
             label = { Text("Ayarlar") },
@@ -498,14 +574,7 @@ private fun IpTvNavRail(
             colors = itemColors
         )
         NavigationRailItem(
-            selected = currentRoute.contains("FilesRoute"),
-            onClick = { onNavigate(FilesRoute) },
-            icon = { Icon(AppIcons.folderOpen, contentDescription = "Dosyalar") },
-            label = { Text("Dosyalar") },
-            colors = itemColors
-        )
-        NavigationRailItem(
-            selected = currentRoute.contains("SettingsRoute"),
+            selected = currentRoute.contains("SettingsRoute") || currentRoute.contains("FilesRoute"),
             onClick = { onNavigate(SettingsRoute) },
             icon = { Icon(AppIcons.settings, contentDescription = "Ayarlar") },
             label = { Text("Ayarlar") },
